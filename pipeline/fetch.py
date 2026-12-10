@@ -258,6 +258,7 @@ def main():
     summary["new_checklists"] = sum(w.get("new_requests", 0) for w in summary["weeks"].values())
     # ask for a follow-on run only when this one stopped at its budget while still making progress
     summary["more"] = bool(summary.get("stopped")) and summary["new_checklists"] >= 20
+    summary["finished"] = dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes")
     write_json(EB / "last_fetch.json", summary, compact=False)
     log(f"done: {cl.calls} requests")
 

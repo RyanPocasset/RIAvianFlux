@@ -15,6 +15,10 @@ Produced by **PPLT AGIKS** (Pocasset Pokanoket Land Trust; Ryan Healey). Bird da
 
 ## What's on the page
 
+- **Refresh line** (top of the page): when bird data last came in from eBird, whether a run is pulling new data
+  right now (read from the workflow's public run list on GitHub) and when the next scheduled run is. Every 5 minutes,
+  and whenever the tab comes back into view, the page checks for new data. The first data loads on its own; later
+  updates show a **Load it** button so nobody loses their place.
 - **This week**: hotspot sites and visits, species at sites and statewide, credible shifts in area used, arrivals,
   departures and the habitat whose bird community changed most.
 - **Habitat flux**: for each habitat, the expected number of species using a site made entirely of that habitat,
@@ -62,7 +66,7 @@ page and `data/` carry only derived summaries and hotspot names. Personal locati
 The schedule is the `cron:` line in `refresh.yml` (UTC). You can start a run any time from
 **Actions → Refresh bird data → Run workflow**, optionally with a larger request budget. A push that changes the
 page, pipeline or `static/` rebuilds and republishes from the cached eBird data without fetching, so it goes live
-in a few minutes.
+in a few minutes, unless a data run is going: runs take turns, so the change publishes with the next run after it.
 
 ## Setting it up
 

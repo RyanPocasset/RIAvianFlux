@@ -39,11 +39,15 @@
 
   // ------------------------------------------------------------------------------------------ boot
   async function boot() {
-    const [index, classes, grid, outlines, hmap, trends, riwap, guilds] = await Promise.all([
+    const [index, classes, grid, outlines, hmap, trends, riwap, guilds, schedule] = await Promise.all([
       getJSON("data/index.json"), getJSON("static/habitat_classes.json"), getJSON("static/grid.json"),
       getJSON("static/outlines.json"), getJSON("static/habitat_map.json"),
-      getJSON("data/trends.json", true), getJSON("static/riwap_status.json", true), getJSON("static/guilds.json", true)]);
-    Object.assign(S, { index, legend: classes, grid, trends, riwap: (riwap && riwap.status) || {}, gdefs: (guilds && guilds.guilds) || [] });
+      getJSON("data/trends.json", true), getJSON("static/riwap_status.json", true), getJSON("static/guilds.json", true),
+      getJSON("static/schedule.json", true)]);
+    Object.assign(S, { index, legend: classes, grid, trends, riwap: (riwap && riwap.status) || {}, gdefs: (guilds && guilds.guilds) || [],
+      schedule: schedule || {} });
+    S.dataSig = dataSig(index);
+    startChecks();
     $("#built").textContent = index.built ? ` Updated ${index.built.replace("T", " ").replace("+00:00", " UTC")}.` : "";
     S.units = S.legend.classes.map((c) => ({ key: c.key, label: c.label, short: c.short, color: c.color, members: [c.key] }));
     initMap(outlines, hmap);
@@ -53,8 +57,8 @@
     if (!index.weeks.length) {
       // no bird data yet: show the habitat layer and the map tools, and say what's coming
       $("#tiles").innerHTML = '<div class="tile" style="grid-column:1/-1"><div class="k">Waiting for the first bird data</div>' +
-        '<div class="s">The weekly run fills this page in once the eBird key is in place. The newest week appears after the first run, ' +
-        'and about eight weeks of history follow over the next day. The map shows the AGIKS habitat layer the model uses.</div></div>';
+        '<div class="s">The newest week appears after the first run pulls data from eBird, and about eight weeks of history follow ' +
+        'over the next day. The map shows the AGIKS habitat layer the model uses.</div></div>';
       ["#habitat-sec", "#species-sec", "#moves-sec"].forEach((id) => ($(id).hidden = true));
       document.querySelectorAll(".weekbar, .map-tools .toggles").forEach((el) => (el.hidden = true));
       fillGuilds();
@@ -62,6 +66,7 @@
       $("#find").placeholder = "Species search opens with the first week of bird data";
       previewGuild("");
       legend(null);
+      renderRefresh();
       return;
     }
     sel.innerHTML = index.weeks.map((e) => `<option value="${e.week}">${weekLabel(e)}</option>`).join("");
@@ -79,6 +84,98 @@
       if (e.key === "/" && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) { e.preventDefault(); $("#find").focus(); }
     });
     await loadWeek(sel.value);
+    renderRefresh();
+  }
+
+  // ------------------------------------------------------------------------------------------ refresh status
+  // The header says when eBird data last came in, whether a run is pulling new data right now (the workflow's
+  // runs are public on GitHub) and when the next scheduled run is. Every few minutes, and when the tab comes back
+  // into view, the page checks data/index.json: the first data loads on its own, later updates offer a reload.
+  const dataSig = (idx) => JSON.stringify([idx.fetched || null, idx.weeks]);
+  const fmtTime = (d) => {
+    const now = new Date(), same = d.toDateString() === now.toDateString();
+    return d.toLocaleString(undefined, same ? { hour: "numeric", minute: "2-digit", timeZoneName: "short" }
+      : { weekday: "short", month: "short", day: "numeric", hour: "numeric", minute: "2-digit", timeZoneName: "short" });
+  };
+
+  // next time a GitHub cron line ("m h * * days", UTC) fires after `from`
+  function nextCron(spec, from = new Date()) {
+    const [m, h, dom, mon, dow] = String(spec).trim().split(/\s+/);
+    if (dom !== "*" || mon !== "*" || !/^\d+$/.test(m) || !/^\d+$/.test(h)) return null;
+    const days = new Set();
+    (dow === "*" || dow == null ? "0-6" : dow).split(",").forEach((part) => {
+      const [a, b] = part.split("-").map(Number);
+      for (let x = a; x <= (isNaN(b) ? a : b); x++) days.add(x % 7);
+    });
+    for (let i = 0; i < 9; i++) {
+      const t = new Date(Date.UTC(from.getUTCFullYear(), from.getUTCMonth(), from.getUTCDate() + i, +h, +m));
+      if (t > from && days.has(t.getUTCDay())) return t;
+    }
+    return null;
+  }
+
+  async function runningRefresh() {         // a scheduled or manual run in progress, from GitHub's public API
+    const sc = S.schedule;
+    if (!sc.repo) return null;
+    try {
+      const r = await fetch(`https://api.github.com/repos/${sc.repo}/actions/workflows/${sc.workflow || "refresh.yml"}/runs?per_page=5`,
+        { headers: { Accept: "application/vnd.github+json" } });
+      if (!r.ok) return null;
+      const run = ((await r.json()).workflow_runs || []).find((x) => x.status !== "completed" && x.event !== "push");
+      return run ? { started: new Date(run.run_started_at || run.created_at), queued: run.status !== "in_progress" } : null;
+    } catch (e) {
+      return null;
+    }
+  }
+
+  async function renderRefresh() {
+    const el = $("#refresh"), idx = S.index, run = await runningRefresh();
+    const next = (S.schedule.crons || []).map((c) => nextCron(c)).filter(Boolean).sort((a, b) => a - b)[0];
+    const every = S.schedule.check_minutes || 5;
+    const parts = [];
+    if (idx.fetched) parts.push(`Bird data last pulled from eBird ${fmtTime(new Date(idx.fetched))}`);
+    else if (idx.built) parts.push(`Updated ${fmtTime(new Date(idx.built))}`);
+    if (run) parts.push(`<span class="live" aria-hidden="true"></span><b>${run.queued ? "A refresh is queued" : `Pulling new eBird data now (since ${fmtTime(run.started)})`}</b>; new data lands about two hours after a run starts`);
+    if (next) parts.push(`next scheduled refresh around ${fmtTime(next)}`);
+    parts.push(`this page checks for new data every ${every} minutes`);
+    el.innerHTML = parts.map((p, i) => (i ? p : p.charAt(0).toUpperCase() + p.slice(1))).join(" · ") + ".";
+    if (!idx.weeks.length) {                // before the first data: the tile says what's happening
+      const s = $("#tiles .tile .s");
+      if (s) s.textContent = (run && !run.queued
+        ? `The first run has been pulling checklists from eBird since ${fmtTime(run.started)}. The newest week appears when it finishes, about two hours after it starts, and about eight weeks of history follow over the next day.`
+        : next ? `The next refresh is scheduled for around ${fmtTime(next)}.` : "The weekly run fills this page in once it has pulled data from eBird.") +
+        ` This page checks every ${every} minutes and loads the data on its own. Until then the map shows the AGIKS habitat layer the model uses.`;
+    }
+  }
+
+  function startChecks() {
+    let busy = false;
+    const tick = async () => {
+      if (busy) return;
+      busy = true;
+      try {
+        const idx = await getJSON("data/index.json", true);
+        if (idx && dataSig(idx) !== S.dataSig) newData(idx);
+        await renderRefresh();
+      } finally {
+        busy = false;
+      }
+    };
+    setInterval(tick, (S.schedule.check_minutes || 5) * 60 * 1000);
+    document.addEventListener("visibilitychange", () => { if (!document.hidden) tick(); });
+  }
+
+  function newData(idx) {
+    if (!S.index.weeks.length) { location.reload(); return; }      // the first data: just load it
+    const el = $("#newdata");
+    const when = idx.fetched ? ` (pulled ${fmtTime(new Date(idx.fetched))})` : "";
+    el.innerHTML = `New bird data is in${when}. <button type="button" class="btn" id="load-new">Load it</button>`;
+    el.hidden = false;
+    $("#load-new").addEventListener("click", () => {
+      const p = new URLSearchParams(location.search);
+      if (S.doc && S.doc.week === S.index.weeks[0].week) p.delete("week");   // on the newest week: go to the new newest
+      location.href = location.pathname + (p.toString() ? `?${p}` : "");
+    });
   }
 
   function step(delta) {

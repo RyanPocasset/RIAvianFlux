@@ -290,6 +290,9 @@ def build():
 
     index = read_json(DATA / "index.json", {"weeks": []}) or {"weeks": []}
     known = {e["week"]: e for e in index["weeks"]}
+    # when new checklists last came in from eBird (a rebuild without fetching keeps the earlier time)
+    last = read_json(EB / "last_fetch.json") or {}
+    fetched = (last.get("finished") or last.get("run")) if last.get("new_checklists") else index.get("fetched")
     for w in weeks:
         if w not in week_data:
             continue                                     # nothing cached: keep whatever is committed
@@ -298,7 +301,7 @@ def build():
         known[w] = {k: doc[k] for k in ("week", "start", "end", "status")} | {
             "sites": doc["effort"]["sites"], "visits": doc["effort"]["visits"],
             "coverage": doc["effort"]["coverage"], "species": len(doc["species"]["codes"]) if doc.get("species") else 0}
-    index = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"),
+    index = {"built": dt.datetime.now(dt.timezone.utc).isoformat(timespec="minutes"), "fetched": fetched,
              "weeks": sorted(known.values(), key=lambda e: e["week"], reverse=True),
              "model": MODEL_VERSION}
     write_json(DATA / "index.json", index, compact=False)

@@ -23,6 +23,14 @@ a { color: var(--accent); }
 .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
 .muted { color: var(--muted); }
 .note { color: var(--warn); margin: 8px 0 0; }
+.refresh { margin: 10px 0 0; font-size: 12.5px; max-width: 980px; }
+.refresh b { color: var(--fg); font-weight: 600; }
+.live { display: inline-block; width: 8px; height: 8px; border-radius: 50%; background: var(--up); margin-right: 6px;
+  vertical-align: 1px; animation: live 1.6s ease-in-out infinite; }
+@keyframes live { 50% { opacity: .25; } }
+@media (prefers-reduced-motion: reduce) { .live { animation: none; } }
+.fresh { margin: 10px 0 0; padding: 8px 12px; border: 1px solid var(--accent); border-radius: 8px; background: var(--bg);
+  display: flex; gap: 12px; align-items: center; flex-wrap: wrap; }
 
 .top { border-bottom: 1px solid var(--line); background: var(--panel); padding: 22px 0 16px; }
 .brand { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }

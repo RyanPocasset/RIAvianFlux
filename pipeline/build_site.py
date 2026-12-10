@@ -1,6 +1,8 @@
 """Assemble _site/ for GitHub Pages: the page, the habitat layer and the derived weekly data."""
 from __future__ import annotations
 
+import os
+import re
 import shutil
 
 from common import DATA, ROOT, SITE, STATIC, log, read_json, write_json
@@ -30,6 +32,12 @@ def build():
         shutil.copy2(DATA / "trends.json", SITE / "data" / "trends.json")
     else:
         write_json(SITE / "data" / "trends.json", {"weeks": [], "species": {}, "classes": {}, "guilds": {}, "names": {}})
+    # the refresh schedule (cron lines of the workflow, UTC) and, on GitHub, the repository whose runs the page
+    # checks for a refresh in progress
+    wf = ROOT / ".github" / "workflows" / "refresh.yml"
+    crons = re.findall(r'cron:\s*"([^"]+)"', wf.read_text()) if wf.exists() else []
+    write_json(SITE / "static" / "schedule.json", {"crons": crons, "repo": os.environ.get("GITHUB_REPOSITORY"),
+                                                   "workflow": "refresh.yml", "check_minutes": 5})
     (SITE / ".nojekyll").write_text("")
     log(f"site: {sum(1 for _ in SITE.rglob('*') if _.is_file())} files")
 
