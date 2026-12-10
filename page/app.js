@@ -42,7 +42,15 @@
     $("#built").textContent = index.built ? ` Updated ${index.built.replace("T", " ").replace("+00:00", " UTC")}.` : "";
     const sel = $("#week");
     if (!index.weeks.length) {
-      $("#tiles").innerHTML = '<div class="empty">No weeks have been built yet. The first run fills this in.</div>';
+      // no bird data yet: show the habitat layer and say what's coming
+      $("#tiles").innerHTML = '<div class="tile" style="grid-column:1/-1"><div class="k">Waiting for the first bird data</div>' +
+        '<div class="s">The weekly run fills this page in once the eBird key is in place. The newest week appears after the first run, ' +
+        'and about eight weeks of history follow over the next day. The map shows the AGIKS habitat layer the model uses.</div></div>';
+      ["#habitat-sec", "#species-sec", "#moves-sec"].forEach((id) => ($(id).hidden = true));
+      document.querySelectorAll(".weekbar, .map-controls").forEach((el) => (el.hidden = true));
+      S.units = S.legend.classes.map((c) => ({ key: c.key, label: c.label, short: c.short, color: c.color, members: [c.key] }));
+      initMap(outlines, hmap);
+      $("#map-legend").innerHTML = `<div class="items">${S.legend.classes.map((c) => `<span title="${esc(c.label)}"><span class="sw" style="background:${c.color}"></span>${esc(c.short)}</span>`).join("")}</div>`;
       return;
     }
     sel.innerHTML = index.weeks.map((e) => `<option value="${e.week}">${weekLabel(e)}</option>`).join("");

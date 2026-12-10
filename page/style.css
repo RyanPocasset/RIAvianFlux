@@ -15,6 +15,7 @@
   }
 }
 * { box-sizing: border-box; }
+[hidden] { display: none !important; }
 html { background: var(--bg); color: var(--fg); }
 body { margin: 0; font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
 a { color: var(--accent); }

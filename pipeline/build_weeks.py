@@ -10,7 +10,6 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 import json
-import sys
 import warnings
 
 import numpy as np
@@ -230,7 +229,10 @@ def build():
     weeks = sorted(target_weeks(today))                 # oldest first
     info, roll = load_taxonomy()
     if not info:
-        sys.exit("No eBird taxonomy in the cache; run pipeline/fetch.py first")
+        log("No eBird data cached yet (no taxonomy); keeping data/ as it is.")
+        if not (DATA / "index.json").exists():
+            write_json(DATA / "index.json", {"built": None, "weeks": [], "model": MODEL_VERSION}, compact=False)
+        return
     hotspots = (read_json(EB / "hotspots.json") or {}).get("hotspots", {})
     grid = read_json(STATIC / "grid.json")
     G = np.asarray(grid["dens"], float) / 100.0

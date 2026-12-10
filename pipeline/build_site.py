@@ -28,6 +28,8 @@ def build():
             shutil.copy2(src, SITE / "data" / "weeks" / src.name)
     if (DATA / "trends.json").exists():
         shutil.copy2(DATA / "trends.json", SITE / "data" / "trends.json")
+    else:
+        write_json(SITE / "data" / "trends.json", {"weeks": [], "species": {}, "classes": {}, "names": {}})
     (SITE / ".nojekyll").write_text("")
     log(f"site: {sum(1 for _ in SITE.rglob('*') if _.is_file())} files")
 
