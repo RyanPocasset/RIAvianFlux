@@ -1,5 +1,6 @@
 {
- "built": "2026-12-10T14:50+00:00",
+ "built": "2026-12-10T16:55+00:00",
+ "fetched": "2026-12-10T16:47+00:00",
  "weeks": [
   {
    "week": "2026-W49",
@@ -9,7 +10,7 @@
    "sites": 52,
    "visits": 153,
    "coverage": 1.0,
-   "species": 167
+   "species": 195
   },
   {
    "week": "2026-W48",
@@ -19,7 +20,7 @@
    "sites": 58,
    "visits": 172,
    "coverage": 1.0,
-   "species": 167
+   "species": 195
   },
   {
    "week": "2026-W47",
@@ -29,12 +30,42 @@
    "sites": 66,
    "visits": 188,
    "coverage": 1.0,
-   "species": 167
+   "species": 195
   },
   {
    "week": "2026-W46",
    "start": "2026-11-09",
    "end": "2026-11-15",
+   "status": "final",
+   "sites": 73,
+   "visits": 213,
+   "coverage": 1.0,
+   "species": 195
+  },
+  {
+   "week": "2026-W45",
+   "start": "2026-11-02",
+   "end": "2026-11-08",
+   "status": "final",
+   "sites": 70,
+   "visits": 197,
+   "coverage": 1.0,
+   "species": 195
+  },
+  {
+   "week": "2026-W44",
+   "start": "2026-10-26",
+   "end": "2026-11-01",
+   "status": "final",
+   "sites": 64,
+   "visits": 190,
+   "coverage": 1.0,
+   "species": 195
+  },
+  {
+   "week": "2026-W43",
+   "start": "2026-10-19",
+   "end": "2026-10-25",
    "status": "provisional",
    "sites": 0,
    "visits": 0,
