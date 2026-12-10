@@ -28,9 +28,10 @@ RARE_THETA = 0.05         # a class occupancy under this counts as absent for ga
 CI = (5, 95)              # 90% intervals for levels (occupancy, PAO, detection)
 CHANGE_CI = (1, 99)       # 98% intervals for week-to-week changes; a change is credible when this excludes zero
 MIN_CLASS_CHANGE = 0.10   # ...and, for a habitat's occupancy, when it moved at least 10 percentage points
-# (chosen by simulation, tests/validate_model.py: false flags 6% for PAO and 2% for habitats, against 14% and 12%
-# for 90% intervals, with the same real arrivals, departures and habitat shifts caught)
-GUILD_CHANGE_CI = CHANGE_CI  # a guild's change in summed area used is credible when this interval excludes zero
+# (chosen by simulation, tests/validate_model.py: false flags about 5% for PAO and 2% for habitats, against 14% and
+# 12% for 90% intervals, with the same real arrivals, departures and habitat shifts caught)
+GUILD_CHANGE_CI = (0.5, 99.5)  # a guild's change in summed area used is credible when this 99% interval excludes zero
+# (simulation: 1.7% of unchanged guilds flagged, 3.9% at 98%; guilds gaining or losing 1-2 species flagged 15%, 19%)
 MODEL_VERSION = "occ-mix-1"
 UNITS, UNIT_M = model_units()          # habitat units the model is fitted on, (K, U) class -> unit
 
@@ -378,7 +379,8 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=())
     doc["units"] = UNITS
     doc["model"] = {"version": MODEL_VERSION, "units": MODEL_UNITS, "gamma": fit["gamma"], "prior_sites": model.PRIOR_SITES,
                     "boot": int(theta_b.shape[0]), "radius_m": SITE_RADIUS_M, "max_visits": MAX_VISITS,
-                    "change_interval": 0.98, "min_class_change": MIN_CLASS_CHANGE}
+                    "change_interval": 0.98, "min_class_change": MIN_CLASS_CHANGE,
+                    "guild_change_interval": round((GUILD_CHANGE_CI[1] - GUILD_CHANGE_CI[0]) / 100, 3)}
 
     # flux against the previous week (paired independent bootstraps)
     has_prev = prev is not None

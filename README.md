@@ -139,8 +139,9 @@ them at this week's sites.
 figure is the sum of their areas used (the expected number of the guild's species using a 500 m site, averaged over
 the state), and its habitat figures sum their habitat occupancies. Every bootstrap replicate resamples whole sites
 for all species at once, so the summed intervals carry the species' covariation. A guild's change is marked credible
-when its 98% interval excludes zero, as for a single species. Habitat-level guild changes are shown without a
-credibility mark, since habitat levels are the model's weakest part (see Validation).
+when its 99% interval excludes zero (`GUILD_CHANGE_CI` in `pipeline/build_weeks.py`), a notch stricter than the 98%
+used for single species, because simulation showed it halves false flags at little cost (see Validation).
+Habitat-level guild changes carry no credibility mark, since habitat levels are the model's weakest part.
 
 ### Validation
 
@@ -152,9 +153,14 @@ prior of a quarter site, 200 bootstrap replicates):
 
 - **Statewide area used (PAO):** bias −0.001, RMSE 0.048, 90% intervals covered the truth 85% of the time (three
   simulated datasets). The effort exponent came back at 0.4–0.6.
-- **Change flags** (two datasets): about 6% of unchanged species were flagged for a PAO change and 2% of unchanged
-  habitat occupancies, while 16 of 20 arrivals, 20 of 20 departures and 7 of 9 habitat shifts were caught. Plain
-  90% intervals flagged 14% and 12%, with no gain in what they caught.
+- **Change flags** (three datasets): 5.2% of unchanged species were flagged for a PAO change and 1.8% of unchanged
+  habitat occupancies, while 26 of 30 arrivals, 29 of 30 departures and 8 of 11 habitat shifts were caught. In an
+  earlier two-dataset run, plain 90% intervals flagged 14% and 12%, with no gain in what they caught.
+- **Guilds** (three datasets; 180 guilds of 3–15 unchanged species, 120 that gained or lost one or two species):
+  the summed area used had a bias of +0.0135 species and its 90% intervals covered the truth 88% of the time. A 99%
+  interval flagged 1.7% of unchanged guilds (a 98% interval, 3.9%) and 15% of guilds that gained or lost one or two
+  species (98%: 19%). So the guild mark picks out guild-wide shifts; one or two species moving inside a guild of
+  several shows in the species list instead.
 - **Habitat-level occupancy:** mean absolute error 0.08 in well-sampled habitats, but 90% intervals covered the
   truth only about half the time. The levels are approximate, and the changes and statewide numbers are the
   reliable part. Grouping the classes into 8 strata (`MODEL_UNITS=strata`) didn't fix this (coverage 0.50–0.54).

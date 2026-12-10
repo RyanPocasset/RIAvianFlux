@@ -445,7 +445,7 @@
       <div class="row">
         <div class="stat"><div class="k">Species at sites</div><div class="v">${nDet}</div><div class="muted">detected at this week's hotspot sites</div></div>
         <div class="stat"><div class="k" title="Expected number of the guild's species using a 500 m site, averaged over Rhode Island: the sum of their areas used">Species per site, statewide</div><div class="v">${num(R[0], 2)}</div><div class="muted">${num(R[1], 2)}–${num(R[2], 2)}, 90% interval</div></div>
-        <div class="stat"><div class="k">Change since last week</div><div class="v ${dc}">${dR ? signed(dR[0], 2) : "–"}</div><div class="muted">${dR ? `${signed(dR[1], 2)} to ${signed(dR[2], 2)}, 98% interval` : "no previous week"}</div></div>
+        <div class="stat"><div class="k">Change since last week</div><div class="v ${dc}">${dR ? signed(dR[0], 2) : "–"}</div><div class="muted">${dR ? `${signed(dR[1], 2)} to ${signed(dR[2], 2)}, ${pct(S.doc.model?.guild_change_interval || 0.99)} interval` : "no previous week"}</div></div>
         <div class="stat"><div class="k">Credible shifts in area used</div><div class="v">${sp.d_pao ? `<span class="up">▲${up}</span> <span class="down">▼${dn}</span>` : "–"}</div><div class="muted">species in the guild</div></div>
       </div>
       <div class="charts"><div id="g-class"></div><div id="g-trend"></div></div>
