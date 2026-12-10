@@ -112,6 +112,19 @@ jobs:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
     steps:
+      - name: Let a branch Pages build finish first
+        # Only matters while Settings > Pages > Source is "Deploy from a branch": GitHub then also builds the branch
+        # on every push, publishing the README, and that build must not land after this deploy.
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          for i in $(seq 1 30); do
+            n=$(gh api "repos/${{ github.repository }}/actions/runs?per_page=30" \
+                  -q '[.workflow_runs[] | select(.name == "pages build and deployment" and (.status == "queued" or .status == "in_progress" or .status == "waiting"))] | length' || echo 0)
+            [ "$n" = "0" ] && break
+            echo "waiting for $n branch Pages build(s)"; sleep 10
+          done
+
       - name: Deploy to GitHub Pages
         id: deployment
         uses: actions/deploy-pages@v5
