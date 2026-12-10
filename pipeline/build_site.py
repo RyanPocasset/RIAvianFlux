@@ -13,9 +13,11 @@ def build():
         shutil.rmtree(SITE)
     (SITE / "data" / "weeks").mkdir(parents=True)
     (SITE / "static").mkdir(parents=True)
+    # same layout as the repository root, so a Pages build straight from the branch serves the same page
+    shutil.copy2(ROOT / "index.html", SITE / "index.html")
     for f in (ROOT / "page").rglob("*"):
         if f.is_file():
-            dst = SITE / f.relative_to(ROOT / "page")
+            dst = SITE / f.relative_to(ROOT)
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, dst)
     for name in ("habitat_map.png", "habitat_map.json", "outlines.json", "grid.json", "habitat_classes.json",
@@ -36,8 +38,9 @@ def build():
     # checks for a refresh in progress
     wf = ROOT / ".github" / "workflows" / "refresh.yml"
     crons = re.findall(r'cron:\s*"([^"]+)"', wf.read_text()) if wf.exists() else []
-    write_json(SITE / "static" / "schedule.json", {"crons": crons, "repo": os.environ.get("GITHUB_REPOSITORY"),
-                                                   "workflow": "refresh.yml", "check_minutes": 5})
+    schedule = {"crons": crons, "workflow": "refresh.yml", "check_minutes": 5}
+    write_json(SITE / "static" / "schedule.json", {**schedule, "repo": os.environ.get("GITHUB_REPOSITORY")})
+    write_json(STATIC / "schedule.json", schedule, compact=False)   # the copy a branch build serves (repo from its URL)
     (SITE / ".nojekyll").write_text("")
     log(f"site: {sum(1 for _ in SITE.rglob('*') if _.is_file())} files")
 

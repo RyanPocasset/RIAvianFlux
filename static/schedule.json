@@ -1,0 +1,7 @@
+{
+ "crons": [
+  "23 13 * * 1,4"
+ ],
+ "workflow": "refresh.yml",
+ "check_minutes": 5
+}

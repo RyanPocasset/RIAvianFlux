@@ -80,6 +80,10 @@ in a few minutes, unless a data run is going: runs take turns, so the change pub
 If a run fails at **Commit the derived weekly data**, allow the workflow to write: **Settings → Actions → General →
 Workflow permissions → Read and write permissions**.
 
+If Pages stays on **Deploy from a branch**, the repository root still serves the same page (`index.html` with
+`.nojekyll`), but GitHub then publishes twice on every push, and the branch copy lacks the refresh schedule. **GitHub
+Actions** is the better source.
+
 GitHub pauses scheduled workflows in public repositories after 60 days without activity. The weekly data commits
 keep it active.
 
@@ -214,7 +218,8 @@ World sparrows) are still in the species search and the full species list.
 
 | Path | What it is |
 |---|---|
-| `page/` | The page: `index.html`, `app.js`, `style.css`, and a vendored copy of d3 v7 |
+| `index.html` | The page (at the root, so a Pages build straight from the branch serves it too, with `.nojekyll`) |
+| `page/` | The page's script and styles, `app.js` and `style.css`, and a vendored copy of d3 v7 |
 | `pipeline/fetch.py` | eBird requests within the run's budget, into `.cache/ebird/` |
 | `pipeline/ebird.py` | The API client: pacing, retries, the request budget |
 | `pipeline/build_weeks.py` | Sites, the model fit, flux, arrivals and departures; writes `data/` |

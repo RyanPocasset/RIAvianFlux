@@ -114,11 +114,17 @@
     return null;
   }
 
+  // the repository behind a <owner>.github.io/<repo>/ address, when the site didn't publish it
+  const repoFromURL = () => {
+    const h = location.hostname.match(/^([^.]+)\.github\.io$/), seg = location.pathname.split("/").filter(Boolean)[0];
+    return h && seg && seg !== "index.html" ? `${h[1]}/${seg}` : null;
+  };
+
   async function runningRefresh() {         // a scheduled or manual run in progress, from GitHub's public API
-    const sc = S.schedule;
-    if (!sc.repo) return null;
+    const sc = S.schedule, repo = sc.repo || repoFromURL();
+    if (!repo) return null;
     try {
-      const r = await fetch(`https://api.github.com/repos/${sc.repo}/actions/workflows/${sc.workflow || "refresh.yml"}/runs?per_page=5`,
+      const r = await fetch(`https://api.github.com/repos/${repo}/actions/workflows/${sc.workflow || "refresh.yml"}/runs?per_page=5`,
         { headers: { Accept: "application/vnd.github+json" } });
       if (!r.ok) return null;
       const run = ((await r.json()).workflow_runs || []).find((x) => x.status !== "completed" && x.event !== "push");
