@@ -5,11 +5,14 @@ are. Each of 100 species uses 1-3 AGIKS classes heavily and the rest lightly; de
 sites get 2-4 visits of varied length (true effort exponent 0.5). Between two weeks, 10 species arrive, 10 depart,
 10 take up a new class and 70 stay the same. Reports PAO accuracy and interval coverage, change-flag false
 positive rates of the shipped change flags (98% interval excludes zero; habitats also need 10 points), and
-detection of the known changes.
+detection of the known changes. Guilds (the page's guild picker sums area used over a group of species): null
+guilds of 3-15 unchanged species give the false-flag rate of a guild's change, guilds that gain or lose one or two
+species give its power, and the guild sum's level gets its interval coverage.
 
     python tests/validate_model.py [datasets]
 """
 import json
+import os
 import pathlib
 import sys
 import time
@@ -32,7 +35,8 @@ def main(n_sets=3):
     def pao(L):
         return A @ (-np.expm1(-(G @ L)))
 
-    out = {k: [] for k in ("pao_err", "pao_cov", "pao_fp", "cls_fp", "lvl_cov")}
+    out = {k: [] for k in ("pao_err", "pao_cov", "pao_fp", "cls_fp", "lvl_cov",
+                           "g_fp98", "g_fp99", "g_cov", "g_err", "g_pow98", "g_pow99")}
     arr_hits = dep_hits = shift_hit = shift_n = 0
     for rep in range(n_sets):
         rng = np.random.default_rng(100 + rep)
@@ -100,6 +104,25 @@ def main(n_sets=3):
         lo, hi = np.percentile(BA["theta"], [5, 95], 0)
         tt = -np.expm1(-lamA)
         out["lvl_cov"] += list(((lo <= tt) & (tt <= hi))[sup].ravel())
+        # guilds, with their own random draws so the numbers above stay as they were
+        gr = np.random.default_rng(500 + rep)
+        tru_a, est_a, dg = pao(lamA), pao(PA["Lam"]), pb - pa
+        for _ in range(60):
+            J = gr.choice(same, gr.integers(3, 16), replace=False)
+            d = dg[:, J].sum(1)
+            for lvl, q in (("98", (1, 99)), ("99", (0.5, 99.5))):
+                lo, hi = np.percentile(d, q)
+                out["g_fp" + lvl].append(bool((lo > 0) | (hi < 0)))
+            lo, hi = np.percentile(pa[:, J].sum(1), [5, 95])
+            out["g_cov"].append(bool(lo <= tru_a[J].sum() <= hi))
+            out["g_err"].append(float(est_a[J].sum() - tru_a[J].sum()))
+        for movers, sign in ((arr, 1), (dep, -1)):
+            for _ in range(20):
+                J = np.r_[gr.choice(movers, gr.integers(1, 3), replace=False),
+                          gr.choice(same, gr.integers(3, 12), replace=False)]
+                for lvl, q in (("98", (1, 99)), ("99", (0.5, 99.5))):
+                    lo, hi = np.percentile(dg[:, J].sum(1), q)
+                    out["g_pow" + lvl].append(bool(lo > 0) if sign > 0 else bool(hi < 0))
         print(f"dataset {rep + 1}: {time.time() - t:.0f} s", flush=True)
     print(f"PAO bias {np.mean(out['pao_err']):+.4f}, RMSE {np.sqrt(np.mean(np.square(out['pao_err']))):.4f}, "
           f"90% interval coverage {np.mean(out['pao_cov']):.2f}")
@@ -107,6 +130,19 @@ def main(n_sets=3):
     print(f"arrivals flagged {arr_hits}/{10 * n_sets}, departures flagged {dep_hits}/{10 * n_sets}")
     print(f"class change flagged for unchanged species, classes with 5+ site-equivalents: {np.mean(out['cls_fp']):.3f}")
     print(f"class shifts detected: {shift_hit}/{shift_n}; class-level 90% interval coverage {np.mean(out['lvl_cov']):.2f}")
+    print(f"guild sum of area used: bias {np.mean(out['g_err']):+.4f} species, 90% interval coverage "
+          f"{np.mean(out['g_cov']):.2f} ({len(out['g_cov'])} guilds)")
+    print(f"guild change flagged for unchanged guilds: {np.mean(out['g_fp98']):.3f} at 98%, "
+          f"{np.mean(out['g_fp99']):.3f} at 99% (nominal 0.02, 0.01)")
+    print(f"guilds gaining or losing 1-2 species flagged: {np.mean(out['g_pow98']):.2f} at 98%, "
+          f"{np.mean(out['g_pow99']):.2f} at 99% ({len(out['g_pow98'])} guilds)")
+    keep = os.environ.get("VALIDATE_OUT")              # optional: every unit's value, for follow-up questions
+    if keep:
+        try:
+            np.savez_compressed(keep, **{k: np.asarray(v) for k, v in out.items()},
+                                counts=np.array([arr_hits, dep_hits, shift_hit, shift_n, 10 * n_sets]))
+        except OSError as e:
+            print(f"could not save {keep}: {e}")
 
 
 if __name__ == "__main__":

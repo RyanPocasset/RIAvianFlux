@@ -13,6 +13,59 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 COUNTIES = ["US-RI-001", "US-RI-003", "US-RI-005", "US-RI-007", "US-RI-009"]
 
+# Real Rhode Island species names, families and banding codes, so the guild picker and the species search have
+# something real to resolve against. Their habitat use and every count are synthetic: each species uses its listed
+# AGIKS classes heavily and the rest lightly.
+SPECIES = [
+    ("Canada Goose", "Branta canadensis", "cangoo", "Anatidae", "CANG", ["water_fresh", "grass_field"]),
+    ("Mallard", "Anas platyrhynchos", "mallar3", "Anatidae", "MALL", ["water_fresh", "emergent_marsh"]),
+    ("American Black Duck", "Anas rubripes", "amebla", "Anatidae", "ABDU", ["salt_marsh", "water_salt"]),
+    ("Bufflehead", "Bucephala albeola", "buffle", "Anatidae", "BUFF", ["water_salt"]),
+    ("Hooded Merganser", "Lophodytes cucullatus", "hoomer", "Anatidae", "HOME", ["water_fresh", "swamp_decid"]),
+    ("Common Loon", "Gavia immer", "comloo", "Gaviidae", "COLO", ["water_salt"]),
+    ("Pied-billed Grebe", "Podilymbus podiceps", "pibgre", "Podicipedidae", "PBGR", ["water_fresh", "emergent_marsh"]),
+    ("Double-crested Cormorant", "Nannopterum auritum", "doccor", "Phalacrocoracidae", "DCCO", ["water_salt"]),
+    ("Herring Gull", "Larus argentatus", "hergul", "Laridae", "HERG", ["water_salt", "shore"]),
+    ("Great Black-backed Gull", "Larus marinus", "gbbgul", "Laridae", "GBBG", ["water_salt", "shore"]),
+    ("Ring-billed Gull", "Larus delawarensis", "ribgul", "Laridae", "RBGU", ["developed", "shore"]),
+    ("Sanderling", "Calidris alba", "sander", "Scolopacidae", "SAND", ["shore"]),
+    ("Dunlin", "Calidris alpina", "dunlin", "Scolopacidae", "DUNL", ["shore", "salt_marsh"]),
+    ("American Oystercatcher", "Haematopus palliatus", "ameoys", "Haematopodidae", "AMOY", ["shore"]),
+    ("Willet", "Tringa semipalmata", "willet1", "Scolopacidae", "WILL", ["salt_marsh"]),
+    ("Killdeer", "Charadrius vociferus", "killde", "Charadriidae", "KILL", ["grass_field", "developed_open"]),
+    ("Great Blue Heron", "Ardea herodias", "grbher3", "Ardeidae", "GBHE", ["emergent_marsh", "salt_marsh"]),
+    ("Great Egret", "Ardea alba", "greegr", "Ardeidae", "GREG", ["salt_marsh"]),
+    ("Clapper Rail", "Rallus crepitans", "clarai11", "Rallidae", "CLRA", ["salt_marsh"]),
+    ("Virginia Rail", "Rallus limicola", "virrai", "Rallidae", "VIRA", ["emergent_marsh"]),
+    ("Red-tailed Hawk", "Buteo jamaicensis", "rethaw", "Accipitridae", "RTHA", ["grass_field", "developed_open"]),
+    ("Bald Eagle", "Haliaeetus leucocephalus", "baleag", "Accipitridae", "BAEA", ["water_fresh"]),
+    ("Northern Harrier", "Circus hudsonius", "norhar2", "Accipitridae", "NOHA", ["salt_marsh", "grass_field"]),
+    ("Great Horned Owl", "Bubo virginianus", "grhowl", "Strigidae", "GHOW", ["upland_decid", "conifer_mixed"]),
+    ("Wild Turkey", "Meleagris gallopavo", "wiltur", "Phasianidae", "WITU", ["upland_decid", "grass_field"]),
+    ("Downy Woodpecker", "Dryobates pubescens", "dowwoo", "Picidae", "DOWO", ["upland_decid", "wetmesic_decid"]),
+    ("Red-bellied Woodpecker", "Melanerpes carolinus", "rebwoo", "Picidae", "RBWO", ["upland_decid"]),
+    ("Northern Flicker", "Colaptes auratus", "norfli", "Picidae", "NOFL", ["developed_open", "coastal_shrub"]),
+    ("Eastern Phoebe", "Sayornis phoebe", "easpho", "Tyrannidae", "EAPH", ["wetmesic_decid"]),
+    ("Tree Swallow", "Tachycineta bicolor", "treswa", "Hirundinidae", "TRES", ["emergent_marsh", "water_fresh"]),
+    ("Blue Jay", "Cyanocitta cristata", "blujay", "Corvidae", "BLJA", ["upland_decid", "conifer_mixed"]),
+    ("Black-capped Chickadee", "Poecile atricapillus", "bkcchi", "Paridae", "BCCH", ["upland_decid", "conifer_mixed"]),
+    ("Carolina Wren", "Thryothorus ludovicianus", "carwre", "Troglodytidae", "CARW", ["coastal_shrub", "developed_open"]),
+    ("Golden-crowned Kinglet", "Regulus satrapa", "gockin", "Regulidae", "GCKI", ["conifer_mixed", "awc_swamp"]),
+    ("Hermit Thrush", "Catharus guttatus", "herthr", "Turdidae", "HETH", ["wetmesic_decid", "upland_shrub"]),
+    ("Northern Mockingbird", "Mimus polyglottos", "normoc", "Mimidae", "NOMO", ["developed_open", "coastal_shrub"]),
+    ("Yellow-rumped Warbler", "Setophaga coronata", "yerwar", "Parulidae", "YRWA", ["coastal_shrub"]),
+    ("Pine Warbler", "Setophaga pinus", "pinwar", "Parulidae", "PIWA", ["dry_outwash"]),
+    ("Saltmarsh Sparrow", "Ammospiza caudacuta", "sstspa", "Passerellidae", "SALS", ["salt_marsh"]),
+    ("Savannah Sparrow", "Passerculus sandwichensis", "savspa", "Passerellidae", "SAVS", ["grass_field", "shore"]),
+    ("Song Sparrow", "Melospiza melodia", "sonspa", "Passerellidae", "SOSP", ["upland_shrub", "shrub_swamp"]),
+    ("Dark-eyed Junco", "Junco hyemalis", "daejun", "Passerellidae", "DEJU", ["upland_decid", "upland_shrub"]),
+    ("Red-winged Blackbird", "Agelaius phoeniceus", "rewbla", "Icteridae", "RWBL", ["emergent_marsh"]),
+    ("Northern Cardinal", "Cardinalis cardinalis", "norcar", "Cardinalidae", "NOCA", ["upland_shrub", "developed_open"]),
+    ("American Goldfinch", "Spinus tristis", "amegfi", "Fringillidae", "AMGO", ["grass_field", "upland_shrub"]),
+]
+ISSF = ("Willet (Eastern)", "Tringa semipalmata semipalmata", "wilwil1", "willet1")   # rolls up to Willet
+SPUH = ("duck sp.", "Anatinae sp.", "duck")                                            # dropped
+
 
 class FakeEbird:
     def __init__(self, start: dt.date, end: dt.date, n_hotspots=70, seed=3):
@@ -33,19 +86,22 @@ class FakeEbird:
                                   "numChecklistsAllTime": int(rng.integers(5, 800)) if i % 9 else 7})
         self.H = dens[idx]
         K = self.H.shape[1]
-        # species: 45, each tied to 1-2 classes; detection 0.2-0.8
+        keys = [c["key"] for c in json.loads((ROOT / "static" / "habitat_classes.json").read_text())["classes"]]
         self.taxa = []
-        S = 45
+        S = len(SPECIES)
+        self.codes = [sp[2] for sp in SPECIES]
         self.theta = np.zeros((K, S))
-        for s in range(S):
-            pref = rng.choice(K, int(rng.integers(1, 3)), replace=False)
+        for s, (com, sci, code, fam, band, pref) in enumerate(SPECIES):
+            ks = [keys.index(k) for k in pref]
             self.theta[:, s] = rng.uniform(0, 0.08, K)
-            self.theta[pref, s] = rng.uniform(0.4, 0.9, len(pref))
-            self.taxa.append({"sciName": f"Avis fictus {s}", "comName": f"Test Bird {s}", "speciesCode": f"tbird{s}",
-                              "category": "species", "taxonOrder": 1000.0 + s, "familyComName": "Test Birds"})
-        self.taxa.append({"sciName": "Avis fictus 0 sub", "comName": "Test Bird 0 (Eastern)", "speciesCode": "tbird0e",
-                          "category": "issf", "taxonOrder": 1000.5, "reportAs": "tbird0"})
-        self.taxa.append({"sciName": "Avis sp.", "comName": "bird sp.", "speciesCode": "bird1", "category": "spuh",
+            self.theta[ks, s] = rng.uniform(0.4, 0.9, len(ks))
+            self.taxa.append({"sciName": sci, "comName": com, "speciesCode": code, "category": "species",
+                              "taxonOrder": 1000.0 + s, "familySciName": fam, "familyComName": fam,
+                              "order": "Testiformes", "bandingCodes": [band]})
+        self.issf_of = self.codes.index(ISSF[3])
+        self.taxa.append({"sciName": ISSF[1], "comName": ISSF[0], "speciesCode": ISSF[2], "category": "issf",
+                          "taxonOrder": 1000.0 + self.issf_of + 0.5, "reportAs": ISSF[3], "bandingCodes": []})
+        self.taxa.append({"sciName": SPUH[1], "comName": SPUH[0], "speciesCode": SPUH[2], "category": "spuh",
                           "taxonOrder": 9999.0})
         self.q = rng.uniform(0.2, 0.8, S)
         self.lists, self.by_day = {}, {}
@@ -68,11 +124,11 @@ class FakeEbird:
                     e = np.clip(hrs, 0.25, 4) ** 0.5
                     p = 1 - (1 - self.q) ** e
                     det = (rng.random(S) < p) & z[i]
-                    obs = [{"speciesCode": ("tbird0e" if s == 0 and rng.random() < 0.3 else f"tbird{s}"),
+                    obs = [{"speciesCode": (ISSF[2] if s == self.issf_of and rng.random() < 0.3 else self.codes[s]),
                             "howManyAtleast": int(rng.integers(1, 9)), "howManyAtmost": 9, "present": False,
                             "obsId": f"OBS{n_sub}{s}", "howManyStr": "1"} for s in np.flatnonzero(det)]
                     if rng.random() < 0.05:
-                        obs.append({"speciesCode": "bird1", "howManyAtleast": 1, "present": False})
+                        obs.append({"speciesCode": SPUH[2], "howManyAtleast": 1, "present": False})
                     rec = {"projId": "EBIRD", "subId": f"S{n_sub}", "protocolId": str(proto), "locId": h["locId"],
                            "durationHrs": round(hrs, 3), "allObsReported": proto != "P20",
                            "obsDt": f"{day.isoformat()} 0{int(rng.integers(6, 9))}:{int(rng.integers(10, 59))}",

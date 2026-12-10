@@ -60,6 +60,11 @@ jobs:
           CALL_BUDGET: ${{ inputs.call_budget || '900' }}
           WALL_MINUTES: "130"
         run: |
+          if [ "${{ github.event_name }}" = "push" ]; then
+            echo "Code or page change: rebuilding from the cached eBird data without fetching, so it publishes in minutes."
+            echo "more=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           if [ -z "$EBIRD_API_KEY" ]; then
             echo "::warning::No EBIRD_API_KEY secret yet (Settings > Secrets and variables > Actions); publishing the page without bird data."
             echo "more=false" >> "$GITHUB_OUTPUT"
@@ -69,7 +74,7 @@ jobs:
           python -c "import json; d=json.load(open('.cache/ebird/last_fetch.json')); print('more=' + ('true' if d.get('more') else 'false'))" >> "$GITHUB_OUTPUT"
 
       - name: Save the eBird cache
-        if: always()
+        if: always() && github.event_name != 'push'
         uses: actions/cache/save@v5
         with:
           path: .cache

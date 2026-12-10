@@ -17,7 +17,7 @@ def build():
             dst.parent.mkdir(parents=True, exist_ok=True)
             shutil.copy2(f, dst)
     for name in ("habitat_map.png", "habitat_map.json", "outlines.json", "grid.json", "habitat_classes.json",
-                 "riwap_status.json"):
+                 "riwap_status.json", "guilds.json"):
         if (STATIC / name).exists():
             shutil.copy2(STATIC / name, SITE / "static" / name)
     index = read_json(DATA / "index.json", {"weeks": []})
@@ -29,7 +29,7 @@ def build():
     if (DATA / "trends.json").exists():
         shutil.copy2(DATA / "trends.json", SITE / "data" / "trends.json")
     else:
-        write_json(SITE / "data" / "trends.json", {"weeks": [], "species": {}, "classes": {}, "names": {}})
+        write_json(SITE / "data" / "trends.json", {"weeks": [], "species": {}, "classes": {}, "guilds": {}, "names": {}})
     (SITE / ".nojekyll").write_text("")
     log(f"site: {sum(1 for _ in SITE.rglob('*') if _.is_file())} files")
 

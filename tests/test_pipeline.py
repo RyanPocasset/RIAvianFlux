@@ -50,7 +50,25 @@ def main():
         nS, nK = len(S["codes"]), len(doc["classes"])
         assert all(len(r) == nK for r in S["theta"]), "theta rows"
         assert len(S["theta"]) == nS and len(S["pao"]) == nS
-        assert "tbird0e" not in S["codes"] and "bird1" not in S["codes"], "issf rolled up, spuh dropped"
+        assert "wilwil1" not in S["codes"] and "duck" not in S["codes"], "issf rolled up, spuh dropped"
+        assert doc["names"]["sstspa"] == ["Saltmarsh Sparrow", "Ammospiza caudacuta", "SALS"], "names carry alpha codes"
+        G = {g["key"]: g for g in doc["guilds"]}
+        mem = {k: {S["codes"][j] for j in g["members"]} for k, g in G.items()}
+        anatidae = {"cangoo", "mallar3", "amebla", "buffle", "hoomer"} & set(S["codes"])
+        assert mem["waterfowl"] == anatidae, mem["waterfowl"]
+        assert "pibgre" in mem["marsh"] and "pibgre" not in mem["seabirds"], "Pied-billed Grebe moved to marsh birds"
+        assert mem["tidal_marsh"] <= {"clarai11", "willet1", "sstspa"} and "willet1" in mem["shorebirds"]
+        assert not mem["vireos"] and "richness" not in G["vireos"], "a guild with no species this week"
+        for k, g in G.items():
+            if not g["members"]:
+                continue
+            r = g["richness"]
+            assert r[1] <= r[0] + 1e-6 <= r[2] + 2e-6, (k, r)
+            assert abs(r[0] - sum(S["pao"][j][0] for j in g["members"])) < 0.01, (k, "richness = summed area used")
+            assert len(g["by_class"]) == nK and all(b[1] <= b[0] + 0.011 <= b[2] + 0.021 for b in g["by_class"]), k
+            if "d_pao" in S:
+                assert len(g["d_richness"]) == 4 and g["d_richness"][3] in (-1, 0, 1), (k, g["d_richness"])
+                assert len(g["prev_by_class"]) == nK
         assert all(0 <= p[0] <= 1 and p[1] <= p[0] + 1e-9 <= p[2] + 2e-9 for p in S["pao"]), "PAO inside its CI"
         assert doc["effort"]["sites"] >= 15
         assert all(v[4] >= 2 for v in doc["sites"]), "every site has 2+ visits"

@@ -11,6 +11,7 @@ Produced by **PPLT AGIKS** (Pocasset Pokanoket Land Trust; Ryan Healey). Bird da
 |---|---|
 | `https://<your-account>.github.io/<this-repo>/` | The weekly page |
 | `…/?week=2026-W49&sp=amerob` | Deep link: a week, with a species selected on the map |
+| `…/?week=2026-W49&guild=waterfowl` | Deep link: a week, with a guild on the map |
 
 ## What's on the page
 
@@ -19,8 +20,11 @@ Produced by **PPLT AGIKS** (Pocasset Pokanoket Land Trust; Ryan Healey). Bird da
 - **Habitat flux**: for each habitat, the expected number of species using a site made entirely of that habitat,
   its change, community change (Bray–Curtis) against a noise floor, credible rises and drops, and species gained
   and lost. Click a habitat for the species that moved.
-- **Map**: the AGIKS habitat layer, this week's sites, and for a chosen species its predicted site use on a ~1 km
-  grid. Filled dots are sites where it was detected.
+- **Map**: the AGIKS habitat layer and this week's sites, with a **species search** and a **guild picker** above
+  it. The search takes an English or scientific name, a 4-letter alpha code (`SALS`) or an eBird code, and maps
+  that species' predicted site use on a ~1 km grid, with filled dots where it was detected. A guild maps the
+  expected number of its species using a site, filters the species list to the guild, and opens a guild panel:
+  its statewide species per site and change, species per site in each habitat, its trend and its members.
 - **Species**: area used this week with its 90% interval, change from last week, sites detected, detection on a
   1-hour visit and days reported in RI. Click a species for its occupancy by habitat and its trend.
 - **Arrivals and departures**: first reports in RI in three weeks or more, and species on sites last week that went
@@ -56,7 +60,9 @@ day. A week with sampling still underway is marked **provisional** and shows its
 page and `data/` carry only derived summaries and hotspot names. Personal locations aren't used.
 
 The schedule is the `cron:` line in `refresh.yml` (UTC). You can start a run any time from
-**Actions → Refresh bird data → Run workflow**, optionally with a larger request budget.
+**Actions → Refresh bird data → Run workflow**, optionally with a larger request budget. A push that changes the
+page, pipeline or `static/` rebuilds and republishes from the cached eBird data without fetching, so it goes live
+in a few minutes.
 
 ## Setting it up
 
@@ -129,6 +135,13 @@ lists, given a full previous week of lists to compare against. Departures are sp
 reported nowhere in RI this week. They are marked credible when last week's fit gives under a 5% chance of missing
 them at this week's sites.
 
+**Guilds.** A guild's map is the expected number of its species using a site, Σₛ ψᵢₛ over its members. Its statewide
+figure is the sum of their areas used (the expected number of the guild's species using a 500 m site, averaged over
+the state), and its habitat figures sum their habitat occupancies. Every bootstrap replicate resamples whole sites
+for all species at once, so the summed intervals carry the species' covariation. A guild's change is marked credible
+when its 98% interval excludes zero, as for a single species. Habitat-level guild changes are shown without a
+credibility mark, since habitat levels are the model's weakest part (see Validation).
+
 ### Validation
 
 `tests/validate_model.py` simulates the whole design on real Rhode Island habitat mixes: 130 grid cells drawn
@@ -162,7 +175,30 @@ prior of a quarter site, 200 bootstrap replicates):
 
 `static/riwap_status.json` maps eBird species codes to 2025 RI Wildlife Action Plan status (`SGCN` or `SAPS`,
 Assessment Priority). The species tables tag them. RIDEM publishes the RIWAP database only as a Power BI view, so
-fill this file from it by hand: `{"status": {"saltsp": "SGCN", ...}}`.
+fill this file from it by hand: `{"status": {"<eBird species code>": "SGCN", ...}}`. A species' code shows in the
+page's address (`?sp=…`) when it's selected.
+
+## Guilds
+
+`static/guilds.json` defines the map's guild picker. Each guild takes whole eBird families (`familySciName` in
+the eBird taxonomy) and can `add` or `drop` single species by English name or eBird code, so membership follows
+eBird's taxonomy updates. Edit it freely: the next run applies the change, and the run log names any family or
+species it can't find. The shipped set:
+
+- **Waterbirds:** waterfowl; loons, grebes and seabirds; gulls and terns; shorebirds; wading birds (herons,
+  egrets, ibises, cranes); marsh birds (rails, gallinules and coots with the bitterns and Pied-billed Grebe, the
+  focal species of the Standardized North American Marsh Bird Monitoring Protocol, Conway 2011).
+- **Raptors:** diurnal raptors; owls.
+- **Landbirds:** gamebirds; woodpeckers; aerial insectivores (swallows, swifts, nightjars and tyrant flycatchers,
+  Nebel et al. 2010); chickadees, nuthatches, wrens and kinglets; thrushes and mimids; vireos; wood-warblers;
+  sparrows and longspurs; blackbirds and orioles; cardinals, grosbeaks and tanagers; finches; jays and crows.
+- **Habitat guilds:** tidal marsh specialists (Clapper Rail, Willet, Nelson's, Saltmarsh and Seaside Sparrows,
+  the northeastern tidal-marsh specialists SHARP follows); beach-nesting birds (Piping Plover, Least Tern, American
+  Oystercatcher); grassland birds (the eight eastern grassland obligates of Wells and Rosenberg 1999, with Northern
+  Harrier and Short-eared Owl).
+
+Families in no guild (doves, cuckoos, hummingbirds, kingfishers, shrikes, larks, starlings, waxwings, pipits, Old
+World sparrows) are still in the species search and the full species list.
 
 ## Repository layout
 
@@ -175,10 +211,11 @@ fill this file from it by hand: `{"status": {"saltsp": "SGCN", ...}}`.
 | `pipeline/model.py` | The habitat-density occupancy model and site bootstrap |
 | `pipeline/habitat.py` | Habitat densities around points; the prediction grid |
 | `pipeline/build_habitat.py` | Builds the AGIKS habitat layer in `static/` |
+| `pipeline/guilds.py` | Resolves `static/guilds.json` against the eBird taxonomy |
 | `pipeline/build_site.py` | Assembles `_site/` |
 | `pipeline/common.py` | Settings: gateway, visit filters, radius, budget, habitat classes |
 | `data/` | Derived weekly results (committed by the workflow) |
-| `static/` | Habitat layer, legend, grid, county outlines, RIWAP status |
+| `static/` | Habitat layer, legend, grid, county outlines, RIWAP status, guild definitions |
 | `tests/` | Offline end-to-end test with a fake eBird API; headless render check |
 
 ### Running it locally
@@ -206,6 +243,12 @@ python -m http.server 8000 --directory _site
   Distributions* 27:1265–1277. Strimas-Mackey, M. et al. 2023. *Best Practices for Using eBird Data*.
   MacKenzie, D. I. et al. 2002. Estimating site occupancy rates when detection probabilities are less than one.
   *Ecology* 83:2248–2255.
+- Guilds: Conway, C. J. 2011. Standardized North American Marsh Bird Monitoring Protocol. *Waterbirds* 34:319–346.
+  Nebel, S. et al. 2010. Declines of aerial insectivores in North America follow a geographic gradient. *Avian
+  Conservation and Ecology* 5(2):1. Wells, J. V. and K. V. Rosenberg. 1999. Grassland bird conservation in
+  northeastern North America. *Studies in Avian Biology* 19:72–80. Saltmarsh Habitat and Avian Research Program
+  (SHARP), <https://www.tidalmarshbirds.org>. USFWS, RIDEM and The Nature Conservancy, Rhode Island beach-nesting
+  bird protection (piping plovers, least terns, American oystercatchers).
 - Basemap © Esri, HERE, Garmin, © OpenStreetMap contributors. Leaflet (BSD-2-Clause). d3 © Mike Bostock (ISC).
 
 ## License

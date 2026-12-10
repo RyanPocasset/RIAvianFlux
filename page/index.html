@@ -45,17 +45,28 @@
   <section id="map-sec">
     <div class="sec-head">
       <h2>Map</h2>
-      <p class="muted">Pick a species to map its predicted site use. Dots are this week's hotspot sites.</p>
+      <p class="muted">Search a species or pick a guild to map its predicted site use this week. Dots are the week's hotspot sites.</p>
     </div>
-    <div class="map-controls">
-      <label class="sr" for="map-species">Species</label>
-      <select id="map-species" class="select"><option value="">Habitat only (no species)</option></select>
-      <label><input type="checkbox" id="show-habitat" checked> AGIKS habitat</label>
-      <label><input type="checkbox" id="show-psi" checked> Predicted use</label>
-      <label><input type="checkbox" id="show-sites" checked> Sites</label>
+    <div class="map-tools">
+      <div class="find">
+        <label class="sr" for="find">Search species</label>
+        <input id="find" class="select" type="search" placeholder="Search species or alpha code (SALS)" title="Search by English name, scientific name, 4-letter alpha code or eBird code. Press / to jump here."
+          autocomplete="off" spellcheck="false" role="combobox" aria-autocomplete="list" aria-expanded="false"
+          aria-controls="find-list">
+        <ul id="find-list" class="find-list" role="listbox" aria-label="Matching species" hidden></ul>
+      </div>
+      <label class="guild-pick">Guild
+        <select id="guild" class="select"><option value="">All species</option></select></label>
+      <div class="toggles">
+        <label><input type="checkbox" id="show-habitat" checked> AGIKS habitat</label>
+        <label><input type="checkbox" id="show-psi" checked> Predicted use</label>
+        <label><input type="checkbox" id="show-sites" checked> Sites</label>
+      </div>
     </div>
+    <div id="map-caption" class="caption" aria-live="polite"></div>
     <div id="map" role="region" aria-label="Map of Rhode Island habitat, sites and predicted site use"></div>
     <div id="map-legend" class="legend"></div>
+    <div id="guild-panel" class="panel guild" hidden></div>
   </section>
 
   <section id="species-sec">
@@ -64,9 +75,10 @@
       <p class="muted">Share of Rhode Island each species used this week (proportion of area occupied), with its change from last week.</p>
     </div>
     <div class="table-tools">
-      <label class="sr" for="sp-search">Find a species</label>
-      <input id="sp-search" class="select" type="search" placeholder="Find a species">
+      <label class="sr" for="sp-search">Filter the list</label>
+      <input id="sp-search" class="select" type="search" placeholder="Filter the list">
       <label><input type="checkbox" id="sp-changed"> Credible changes only</label>
+      <span id="guild-note" class="muted"></span>
     </div>
     <div id="species-panel" class="panel" hidden></div>
     <div id="species-table" class="table-wrap tall"></div>
@@ -129,6 +141,19 @@
         the same week. <b>Gained</b> and <b>lost</b> species are credible changes from or to an occupancy under 5%.</p>
     </details>
     <details>
+      <summary>Guilds and the species search</summary>
+      <p>The search takes an English or scientific name, a 4-letter alpha code or an eBird species code. Species
+        reported in Rhode Island that week but not on an eligible visit to a modelled hotspot show up too, marked as
+        not mapped. Guilds group whole eBird families (waterfowl, shorebirds, raptors, aerial insectivores and the rest)
+        plus three habitat guilds named species by species: <b>tidal marsh specialists</b> (the five northeastern
+        tidal-marsh specialists SHARP follows), <b>beach-nesting birds</b> (Piping Plover, Least Tern, American
+        Oystercatcher) and <b>grassland birds</b> (the eight eastern grassland obligates of Wells and Rosenberg 1999, with
+        Northern Harrier and Short-eared Owl). A guild's map is the <b>expected number of its species using a site</b>,
+        the sum of their predicted site use. Its statewide figure sums their areas used, and its habitat figures sum
+        their habitat occupancies, with site-bootstrap intervals. A guild's change from last week is marked credible when its 98% interval excludes
+        zero, as for a single species.</p>
+    </details>
+    <details>
       <summary>Read it with these limits</summary>
       <ul>
         <li>Hotspots aren't a random sample of Rhode Island: they lean coastal, accessible and birdy. The statewide
@@ -151,6 +176,7 @@
         <li>Wetlands: U.S. Fish and Wildlife Service National Wetlands Inventory (2014), via RIGIS.</li>
         <li>Soils: RIGIS Soils 2025 (NRCS SSURGO), drainage class. State and county boundaries: RIGIS.</li>
         <li>Methods: Johnston et al. 2021, <i>Diversity and Distributions</i> 27:1265–1277; Strimas-Mackey et al. 2023, <i>Best Practices for Using eBird Data</i>; MacKenzie et al. 2002, <i>Ecology</i> 83:2248–2255.</li>
+        <li>Guilds: Conway 2011, <i>Waterbirds</i> 34:319–346 (marsh birds); Nebel et al. 2010, <i>Avian Conservation and Ecology</i> 5(2):1 (aerial insectivores); Wells and Rosenberg 1999, <i>Studies in Avian Biology</i> 19:72–80 (grassland birds); the Saltmarsh Habitat and Avian Research Program, <a href="https://www.tidalmarshbirds.org" target="_blank" rel="noopener">tidalmarshbirds.org</a> (tidal marsh specialists); USFWS, RIDEM and The Nature Conservancy beach-nesting bird program (beach nesters).</li>
         <li>Basemap © Esri, HERE, Garmin, © OpenStreetMap contributors. Built with Leaflet and d3.</li>
       </ul>
     </details>

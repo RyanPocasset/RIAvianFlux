@@ -148,15 +148,20 @@ def count_site(seq, fetched, upto=None):
 
 
 # ------------------------------------------------------------------------------------------ steps
+TAXON_FIELDS = ("speciesCode", "comName", "sciName", "category", "taxonOrder", "familyComName", "familySciName",
+                "order", "bandingCodes", "reportAs")
+
+
 def fetch_reference(cl: Client):
     tax = read_json(EB / "taxonomy.json")
-    stale = not tax or (dt.date.today() - dt.date.fromisoformat(tax["fetched"])).days > 60
+    stale = (not tax or (dt.date.today() - dt.date.fromisoformat(tax["fetched"])).days > 60
+             or tax.get("fields") != list(TAXON_FIELDS))           # fields added since it was saved
     if stale:
         raw = cl.taxonomy()
         if raw:
-            keep = ("speciesCode", "comName", "sciName", "category", "taxonOrder", "familyComName", "reportAs")
-            write_json(EB / "taxonomy.json", {"fetched": dt.date.today().isoformat(),
-                                              "taxa": [{k: t.get(k) for k in keep if t.get(k) is not None} for t in raw]})
+            write_json(EB / "taxonomy.json", {"fetched": dt.date.today().isoformat(), "fields": list(TAXON_FIELDS),
+                                              "taxa": [{k: t.get(k) for k in TAXON_FIELDS if t.get(k) is not None}
+                                                       for t in raw]})
     raw = cl.hotspots("US-RI")
     if raw:
         hs = {}

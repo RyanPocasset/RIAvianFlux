@@ -20,6 +20,7 @@ from common import (BOOT_REPS, CACHE, DATA, MAX_FETCH_PER_SITE, MAX_VISITS, MIN_
                     STATIC, log, model_units, prev_week, read_json, rnd, target_weeks, today_local, week_bounds,
                     week_days, week_is_final, write_json)
 from fetch import EB, candidates_for_week, eligible, load_feed, load_species, load_visits
+from guilds import load_guilds
 
 MIN_SITES = 15            # fewer usable sites than this and the week is reported as too thin to model
 MIN_COVERAGE = 0.5        # share of a site's 500 m buffer the habitat layer must cover
@@ -29,6 +30,7 @@ CHANGE_CI = (1, 99)       # 98% intervals for week-to-week changes; a change is 
 MIN_CLASS_CHANGE = 0.10   # ...and, for a habitat's occupancy, when it moved at least 10 percentage points
 # (chosen by simulation, tests/validate_model.py: false flags 6% for PAO and 2% for habitats, against 14% and 12%
 # for 90% intervals, with the same real arrivals, departures and habitat shifts caught)
+GUILD_CHANGE_CI = CHANGE_CI  # a guild's change in summed area used is credible when this interval excludes zero
 MODEL_VERSION = "occ-mix-1"
 UNITS, UNIT_M = model_units()          # habitat units the model is fitted on, (K, U) class -> unit
 
@@ -214,6 +216,33 @@ def aligned(f, universe):
             "support": f["support"], "sites": f["sites"], "n": f["H"].shape[0], "V": len(f["site"])}
 
 
+def guild_doc(guilds, universe, fit, prev):
+    """Per guild: its members (indices into the week's species), the expected number of its species using a site,
+    statewide (summed area used) and on an all-habitat-k site (summed habitat occupancy), with site-bootstrap
+    intervals, and the change from last week. The bootstrap resamples whole sites for every species at once, so
+    the sums' intervals carry the species' covariation."""
+    pos = {c: j for j, c in enumerate(universe)}
+    out = []
+    for g in guilds:
+        J = np.array(sorted(pos[c] for c in g["members"] if c in pos), dtype=int)
+        e = {"key": g["key"], "members": J.tolist()}
+        if len(J):
+            R, Rb = fit["pao"][J].sum(), fit["pao_b"][:, J].sum(1)
+            lo, hi = np.percentile(Rb, CI)
+            e["richness"] = [rnd(R, 3), rnd(lo, 3), rnd(hi, 3)]
+            rk, rkb = fit["theta"][:, J].sum(1), fit["theta_b"][:, :, J].sum(2)          # (K,), (B, K)
+            klo, khi = np.percentile(rkb, CI, axis=0)
+            e["by_class"] = [[rnd(a, 2), rnd(b, 2), rnd(c, 2)] for a, b, c in zip(rk, klo, khi)]
+            if prev is not None:
+                n = min(len(Rb), prev["pao_b"].shape[0])
+                d = R - prev["pao"][J].sum()
+                dlo, dhi = np.percentile(Rb[:n] - prev["pao_b"][:n, J].sum(1), GUILD_CHANGE_CI)
+                e["d_richness"] = [rnd(d, 3), rnd(dlo, 3), rnd(dhi, 3), int(((dlo > 0) or (dhi < 0)) * np.sign(d))]
+                e["prev_by_class"] = [rnd(v, 2) for v in prev["theta"][:, J].sum(1)]
+        out.append(e)
+    return out
+
+
 def departure_risk(prev, cur, j):
     """P(no detection at any of this week's sites) if the species were still using sites as last week."""
     if prev is None or cur is None or not np.isfinite(prev["r"][j]):
@@ -234,6 +263,7 @@ def build():
             write_json(DATA / "index.json", {"built": None, "weeks": [], "model": MODEL_VERSION}, compact=False)
         return
     hotspots = (read_json(EB / "hotspots.json") or {}).get("hotspots", {})
+    guilds = load_guilds(info)
     grid = read_json(STATIC / "grid.json")
     G = np.asarray(grid["dens"], float) / 100.0
     G = G / np.maximum(G.sum(1, keepdims=True), 1e-9)
@@ -262,7 +292,7 @@ def build():
     for w in weeks:
         if w not in week_data:
             continue                                     # nothing cached: keep whatever is committed
-        doc = week_doc(w, week_data[w], al.get(w), al.get(prev_week(w)), universe, info, roll, hotspots, today)
+        doc = week_doc(w, week_data[w], al.get(w), al.get(prev_week(w)), universe, info, roll, hotspots, today, guilds)
         write_json(DATA / "weeks" / f"{w}.json", doc)
         known[w] = {k: doc[k] for k in ("week", "start", "end", "status")} | {
             "sites": doc["effort"]["sites"], "visits": doc["effort"]["visits"],
@@ -275,10 +305,11 @@ def build():
 
 
 def write_trends(index):
-    """Per-species PAO and per-class richness across every committed week, for the trend charts."""
+    """Per-species PAO, per-class richness and per-guild species per site across every committed week, for the
+    trend charts."""
     weeks = sorted(e["week"] for e in index["weeks"])
     docs = {w: read_json(DATA / "weeks" / f"{w}.json") for w in weeks}
-    species, classes, names = {}, {}, {}
+    species, classes, guilds, names = {}, {}, {}, {}
     for i, w in enumerate(weeks):
         doc = docs[w]
         if not doc:
@@ -293,11 +324,14 @@ def write_trends(index):
             t["naive"][i] = S["naive"][j]
         for c in doc.get("classes") or []:
             classes.setdefault(c["key"], [None] * len(weeks))[i] = c["richness"][0]
-    write_json(DATA / "trends.json", {"weeks": weeks, "species": species, "classes": classes,
+        for g in doc.get("guilds") or []:
+            if "richness" in g:
+                guilds.setdefault(g["key"], [None] * len(weeks))[i] = g["richness"]
+    write_json(DATA / "trends.json", {"weeks": weeks, "species": species, "classes": classes, "guilds": guilds,
                                       "names": {c: names[c] for c in species if c in names}})
 
 
-def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today):
+def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=()):
     sites, n_cand, n_done = wd
     start, end = week_bounds(w)
     n_lists, sat = feed_stats(w)
@@ -319,8 +353,9 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today):
         arrivals = [{"code": c, "first": state[c][0], "where": state[c][1]} for c in state if c not in seen_before]
     doc["statewide"] = {"species": len(state), "arrivals_checked": prior_complete, "days": days_present}
     doc["arrivals"] = sorted(arrivals, key=lambda a: (a["first"], info.get(a["code"], {}).get("taxonOrder", 1e9)))
-    names = {c: [info[c].get("comName"), info[c].get("sciName")] for c in set(universe) | set(state) | seen_before
-             if c in info}
+    # [English name, scientific name, 4-letter banding code if eBird gives one] for the page's species search
+    names = {c: [info[c].get("comName"), info[c].get("sciName"), (info[c].get("bandingCodes") or [None])[0]]
+             for c in set(universe) | set(state) | seen_before if c in info}
 
     if fit is None:
         doc["model"] = None
@@ -397,6 +432,7 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today):
         S["d_theta"], S["d_lo"], S["d_hi"] = mat(dth), mat(dlo), mat(dhi)
         S["d_flag"] = np.asarray(th_flag, int).T.tolist()             # rows = species: +1 / -1 credible, 0 not
     doc["species"] = S
+    doc["guilds"] = guild_doc(guilds, universe, fit, prev)
 
     # departures: at sites last week, not reported anywhere in RI this week
     departures = []

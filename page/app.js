@@ -1,6 +1,7 @@
-/* Rhode Island Avian Flux: weekly page. Reads data/index.json, data/weeks/<week>.json, data/trends.json and the
-   AGIKS habitat layer in static/. Everything is computed ahead by the pipeline except the predicted-use surface,
-   which is drawn here from each habitat unit's occupancy and the grid's habitat densities. */
+/* Rhode Island Avian Flux: weekly page. Reads data/index.json, data/weeks/<week>.json, data/trends.json and, in
+   static/, the AGIKS habitat layer and the guild definitions. Everything is computed ahead by the pipeline except the
+   predicted-use surfaces, which are drawn here from each habitat unit's occupancy and the grid's habitat densities:
+   a species' site use, or a guild's expected number of species per site (the sum of its species' site use). */
 (() => {
   "use strict";
   const $ = (s, el = document) => el.querySelector(s);
@@ -8,7 +9,10 @@
   const pct = (x, d = 0) => (x == null || isNaN(x) ? "–" : (100 * x).toFixed(d) + "%");
   const pp = (x, d = 1) => (x == null || isNaN(x) ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(100 * x).toFixed(d) + " pts");
   const num = (x, d = 1) => (x == null || isNaN(x) ? "–" : Number(x).toFixed(d));
+  const signed = (x, d = 2) => (x == null || isNaN(x) ? "–" : (x > 0 ? "+" : x < 0 ? "−" : "±") + Math.abs(x).toFixed(d));
   const css = (v) => getComputedStyle(document.documentElement).getPropertyValue(v).trim();
+  const norm = (s) => String(s ?? "").toLowerCase().normalize("NFD").replace(/[̀-ͯ]/g, "")
+    .replace(/[’']/g, "").replace(/[^a-z0-9]+/g, " ").trim();
   const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
   const d8 = (iso) => { const [y, m, d] = iso.split("-").map(Number); return { y, m, d }; };
   const weekLabel = (e) => {
@@ -19,7 +23,8 @@
   // credible change: the pipeline's flag (98% interval excludes zero; habitats also need a 10-point move)
   const credPao = (dp) => (!dp ? 0 : dp.length > 3 ? dp[3] : dp[1] > 0 ? 1 : dp[2] < 0 ? -1 : 0);
   const credTheta = (sp, j, k) => (sp.d_flag ? sp.d_flag[j][k] : sp.d_lo[j][k] > 0 ? 1 : sp.d_hi[j][k] < 0 ? -1 : 0);
-  const S = { index: null, doc: null, trends: null, grid: null, legend: null, riwap: {}, sp: null, sort: { key: "pao", asc: false }, open: null };
+  const S = { index: null, doc: null, trends: null, grid: null, legend: null, riwap: {}, gdefs: [], sp: null, guild: null,
+    miss: null, sort: { key: "pao", asc: false }, open: null, gIndex: {}, guildOf: {}, find: [], hits: [], at: -1 };
 
   async function getJSON(url, optional = false) {
     try {
@@ -34,23 +39,29 @@
 
   // ------------------------------------------------------------------------------------------ boot
   async function boot() {
-    const [index, legend, grid, outlines, hmap, trends, riwap] = await Promise.all([
+    const [index, classes, grid, outlines, hmap, trends, riwap, guilds] = await Promise.all([
       getJSON("data/index.json"), getJSON("static/habitat_classes.json"), getJSON("static/grid.json"),
       getJSON("static/outlines.json"), getJSON("static/habitat_map.json"),
-      getJSON("data/trends.json", true), getJSON("static/riwap_status.json", true)]);
-    Object.assign(S, { index, legend, grid, trends, riwap: (riwap && riwap.status) || {} });
+      getJSON("data/trends.json", true), getJSON("static/riwap_status.json", true), getJSON("static/guilds.json", true)]);
+    Object.assign(S, { index, legend: classes, grid, trends, riwap: (riwap && riwap.status) || {}, gdefs: (guilds && guilds.guilds) || [] });
     $("#built").textContent = index.built ? ` Updated ${index.built.replace("T", " ").replace("+00:00", " UTC")}.` : "";
+    S.units = S.legend.classes.map((c) => ({ key: c.key, label: c.label, short: c.short, color: c.color, members: [c.key] }));
+    initMap(outlines, hmap);
+    initFind();
+    $("#guild").addEventListener("change", (e) => (S.doc ? selectGuild(e.target.value) : previewGuild(e.target.value)));
     const sel = $("#week");
     if (!index.weeks.length) {
-      // no bird data yet: show the habitat layer and say what's coming
+      // no bird data yet: show the habitat layer and the map tools, and say what's coming
       $("#tiles").innerHTML = '<div class="tile" style="grid-column:1/-1"><div class="k">Waiting for the first bird data</div>' +
         '<div class="s">The weekly run fills this page in once the eBird key is in place. The newest week appears after the first run, ' +
         'and about eight weeks of history follow over the next day. The map shows the AGIKS habitat layer the model uses.</div></div>';
       ["#habitat-sec", "#species-sec", "#moves-sec"].forEach((id) => ($(id).hidden = true));
-      document.querySelectorAll(".weekbar, .map-controls").forEach((el) => (el.hidden = true));
-      S.units = S.legend.classes.map((c) => ({ key: c.key, label: c.label, short: c.short, color: c.color, members: [c.key] }));
-      initMap(outlines, hmap);
-      $("#map-legend").innerHTML = `<div class="items">${S.legend.classes.map((c) => `<span title="${esc(c.label)}"><span class="sw" style="background:${c.color}"></span>${esc(c.short)}</span>`).join("")}</div>`;
+      document.querySelectorAll(".weekbar, .map-tools .toggles").forEach((el) => (el.hidden = true));
+      fillGuilds();
+      $("#find").disabled = true;
+      $("#find").placeholder = "Species search opens with the first week of bird data";
+      previewGuild("");
+      legend(null);
       return;
     }
     sel.innerHTML = index.weeks.map((e) => `<option value="${e.week}">${weekLabel(e)}</option>`).join("");
@@ -58,12 +69,15 @@
     const want = params.get("week");
     sel.value = index.weeks.some((e) => e.week === want) ? want : index.weeks[0].week;
     S.sp = params.get("sp") || null;
+    S.guild = S.gdefs.some((g) => g.key === params.get("guild")) ? params.get("guild") : null;
     sel.addEventListener("change", () => loadWeek(sel.value));
     $("#prev").addEventListener("click", () => step(1));
     $("#next").addEventListener("click", () => step(-1));
     $("#sp-search").addEventListener("input", renderSpecies);
     $("#sp-changed").addEventListener("change", renderSpecies);
-    initMap(outlines, hmap);
+    document.addEventListener("keydown", (e) => {          // "/" jumps to the species search
+      if (e.key === "/" && !/^(INPUT|SELECT|TEXTAREA)$/.test(document.activeElement?.tagName || "")) { e.preventDefault(); $("#find").focus(); }
+    });
     await loadWeek(sel.value);
   }
 
@@ -79,32 +93,42 @@
     S.sIndex = {};
     (doc.species?.codes || []).forEach((c, j) => (S.sIndex[c] = j));
     S.names = Object.assign({}, S.trends?.names || {}, doc.names || {});
-    S.open = null;
+    S.gIndex = {}; S.guildOf = {};
+    (doc.guilds || []).forEach((g) => {
+      S.gIndex[g.key] = g;
+      g.members.forEach((j) => { const c = doc.species.codes[j]; (S.guildOf[c] = S.guildOf[c] || []).push(g.key); });
+    });
+    S.open = null; S.miss = null;
     const i = S.index.weeks.findIndex((e) => e.week === w);
     $("#prev").disabled = i >= S.index.weeks.length - 1;
     $("#next").disabled = i <= 0;
-    renderHeader(); renderTiles(); renderHabitat(); renderSpecies(); renderMoves();
-    fillMapSpecies();
     if (S.sp && !(S.sp in S.sIndex)) S.sp = null;
-    $("#map-species").value = S.sp || "";
-    updateMap();
-    renderPanel();
-    updateURL();
+    renderHeader(); renderTiles(); renderHabitat(); renderSpecies(); renderMoves();
+    fillGuilds(); buildFind();
+    $("#find").disabled = $("#guild").disabled = !doc.species;
+    syncFind();
+    refresh();
   }
+
+  function refresh() { updateMap(); renderPanel(); renderGuildPanel(); renderCaption(); updateURL(); }
 
   function updateURL() {
     const p = new URLSearchParams();
     p.set("week", S.doc.week);
+    if (S.guild) p.set("guild", S.guild);
     if (S.sp) p.set("sp", S.sp);
     history.replaceState(null, "", `?${p}`);
   }
 
   const nm = (c) => (S.names[c] ? S.names[c][0] : c);
   const sci = (c) => (S.names[c] ? S.names[c][1] : "");
+  const band = (c) => (S.names[c] && S.names[c][2]) || "";
   const statusTag = (c) => {
     const s = S.riwap[c];
     return s ? ` <span class="tag ${s === "SGCN" ? "sgcn" : ""}" title="RI Wildlife Action Plan">${esc(s)}</span>` : "";
   };
+  const guildDef = (k) => S.gdefs.find((g) => g.key === k) || { key: k, label: k, group: "" };
+  const inGuild = (c, k) => (S.guildOf[c] || []).includes(k);
 
   // ------------------------------------------------------------------------------------------ header and tiles
   function renderHeader() {
@@ -244,10 +268,10 @@
 
   function renderSpecies() {
     const box = $("#species-table");
-    if (!S.doc.species) { box.innerHTML = '<div class="empty">Not modelled this week.</div>'; return; }
-    const q = $("#sp-search").value.trim().toLowerCase(), only = $("#sp-changed").checked;
-    let rows = speciesRows().filter((r) => (!q || r.name.toLowerCase().includes(q) || r.c.includes(q)) &&
-      (!only || credPao(r.dp) !== 0));
+    if (!S.doc.species) { box.innerHTML = '<div class="empty">Not modelled this week.</div>'; $("#guild-note").innerHTML = ""; return; }
+    const q = norm($("#sp-search").value), only = $("#sp-changed").checked, gk = S.guild;
+    let rows = speciesRows().filter((r) => (!q || norm(`${r.name} ${sci(r.c)} ${band(r.c)} ${r.c}`).includes(q)) &&
+      (!only || credPao(r.dp) !== 0) && (!gk || inGuild(r.c, gk)));
     const key = S.sort.key, dir = S.sort.asc ? 1 : -1;
     const val = { name: (r) => r.name, pao: (r) => r.pao, dp: (r) => (r.dp ? r.dp[0] : 0), det: (r) => r.det, q: (r) => r.q, days: (r) => r.days };
     rows.sort((a, b) => { const va = val[key](a), vb = val[key](b); return (va < vb ? -1 : va > vb ? 1 : 0) * dir; });
@@ -267,26 +291,43 @@
     for (const r of rows) {
       const f = credPao(r.dp), dc = f > 0 ? "up" : f < 0 ? "down" : "flat";
       const u = S.units[r.best];
-      h += `<tr class="click" data-c="${r.c}"><td title="${esc(sci(r.c))}">${esc(r.name)}${statusTag(r.c)}</td>
+      h += `<tr class="click${r.c === S.sp ? " open" : ""}" data-c="${r.c}"><td title="${esc(sci(r.c))}">${esc(r.name)}${statusTag(r.c)}</td>
         <td class="num">${pct(r.pao, r.pao < 0.1 ? 1 : 0)}</td><td>${bar(r)}</td>
         <td class="num ${dc}" title="${r.dp ? `98% interval ${pp(r.dp[1])} to ${pp(r.dp[2])}` : ""}">${r.dp ? pp(r.dp[0]) : "–"}</td>
         <td class="num">${r.det}/${n}</td><td class="num">${pct(r.q)}</td><td class="num">${r.days}/${nd}</td>
         <td><span class="sw" style="background:${u.color}"></span>${esc(u.short)}</td></tr>`;
     }
+    const top = box.scrollTop;
     box.innerHTML = h + `</tbody></table>${rows.length ? "" : '<div class="empty">No species match.</div>'}`;
+    box.scrollTop = top;
     box.querySelectorAll("th[data-k]").forEach((t) => t.addEventListener("click", () => {
       const k = t.dataset.k;
       S.sort = { key: k, asc: S.sort.key === k ? !S.sort.asc : k === "name" };
       renderSpecies();
     }));
     box.querySelectorAll("tr.click").forEach((tr) => tr.addEventListener("click", () => selectSpecies(tr.dataset.c, true)));
+    $("#guild-note").innerHTML = gk ? `Showing <b>${esc(guildDef(gk).label)}</b> only · <button type="button" class="link" id="guild-all">show all species</button>` : "";
+    if (gk) $("#guild-all").addEventListener("click", () => selectGuild(""));
   }
 
   function selectSpecies(code, scroll) {
     S.sp = code || null;
-    $("#map-species").value = S.sp || "";
-    renderPanel(); updateMap(); updateURL();
+    if (code) S.miss = null;
+    syncFind();
+    renderSpecies(); refresh();
     if (scroll && S.sp) $("#species-panel").scrollIntoView({ behavior: "smooth", block: "nearest" });
+  }
+
+  function selectGuild(key) {
+    S.guild = key || null; S.sp = null; S.miss = null;
+    $("#guild").value = S.guild || "";
+    syncFind();
+    renderSpecies(); refresh();
+  }
+
+  function guildChips(c) {
+    const ks = S.guildOf[c] || [];
+    return ks.length ? `<div class="chips">${ks.map((k) => `<button type="button" class="chip-btn" data-g="${esc(k)}" title="Map this guild">${esc(guildDef(k).label)}</button>`).join("")}</div>` : "";
   }
 
   function renderPanel() {
@@ -297,7 +338,8 @@
     const summed = (S.doc.detections[c] || []).reduce((a, x) => a + x[1], 0);
     el.hidden = false;
     el.innerHTML = `<button class="btn close" aria-label="Close">✕</button>
-      <h3>${esc(nm(c))}${statusTag(c)}</h3><div class="sci">${esc(sci(c))}</div>
+      <h3>${esc(nm(c))}${statusTag(c)}</h3><div class="sci">${esc(sci(c))}${band(c) ? ` <span class="code">${esc(band(c))}</span>` : ""}</div>
+      ${guildChips(c)}
       <div class="row">
         <div class="stat"><div class="k">Area used</div><div class="v">${pct(sp.pao[j][0], 1)}</div><div class="muted">${pct(sp.pao[j][1], 1)}–${pct(sp.pao[j][2], 1)}</div></div>
         <div class="stat"><div class="k">Change since last week</div><div class="v ${credPao(dp) > 0 ? "up" : credPao(dp) < 0 ? "down" : ""}">${dp ? pp(dp[0]) : "–"}</div><div class="muted">${dp ? `${pp(dp[1])} to ${pp(dp[2])}` : ""}</div></div>
@@ -307,41 +349,47 @@
       </div>
       <div class="charts"><div id="ch-theta"></div><div id="ch-trend"></div></div>`;
     $(".close", el).addEventListener("click", () => selectSpecies(null));
-    thetaChart($("#ch-theta"), j);
-    trendChart($("#ch-trend"), c);
+    el.querySelectorAll(".chip-btn").forEach((b) => b.addEventListener("click", () => {
+      selectGuild(b.dataset.g);
+      $("#map-sec").scrollIntoView({ behavior: "smooth", block: "start" });
+    }));
+    habitatDots($("#ch-theta"), S.units.map((u, k) => ({ u, t: sp.theta[j][k], lo: sp.theta_lo[j][k], hi: sp.theta_hi[j][k],
+      prev: sp.d_theta ? Math.max(0, sp.theta[j][k] - sp.d_theta[j][k]) : null, eq: S.doc.classes[k].site_eq })),
+    { max: 1, fmt: d3.format(".0%"), val: (v) => pct(v), title: "Occupancy of an all-habitat site (● this week, ○ last week)" });
+    trendChart($("#ch-trend"), S.trends?.species?.[c]?.pao, { fmt: d3.format(".0%"), val: (v) => pct(v, 1), floor: 0.05,
+      title: "Area used by week, with 90% interval", label: "Area used by week" });
   }
 
-  function thetaChart(el, j) {
-    const sp = S.doc.species, units = S.units;
-    const rows = units.map((u, k) => ({ u, k, t: sp.theta[j][k], lo: sp.theta_lo[j][k], hi: sp.theta_hi[j][k],
-      prev: sp.d_theta ? sp.theta[j][k] - sp.d_theta[j][k] : null, eq: S.doc.classes[k].site_eq }));
+  // one row per habitat unit: ● this week with its interval, ○ last week; thin habitats faded
+  function habitatDots(el, rows, o) {
     const W = Math.max(300, el.clientWidth || 420), lab = 150, rowH = 19, H = rows.length * rowH + 40;
-    const x = d3.scaleLinear().domain([0, 1]).range([lab, W - 12]);
-    const svg = d3.create("svg").attr("width", W).attr("height", H).attr("role", "img").attr("aria-label", "Occupancy by habitat");
-    svg.append("text").attr("x", lab).attr("y", 11).attr("class", "muted").text("Occupancy of an all-habitat site (● this week, ○ last week)");
-    svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - 18})`).call(d3.axisBottom(x).ticks(5).tickFormat(d3.format(".0%")));
+    const x = d3.scaleLinear().domain([0, o.max]).range([lab, W - 12]);
+    const svg = d3.create("svg").attr("width", W).attr("height", H).attr("role", "img").attr("aria-label", o.title);
+    svg.append("text").attr("x", 0).attr("y", 11).attr("class", "muted").text(o.title);
+    svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - 18})`).call(d3.axisBottom(x).ticks(5).tickFormat(o.fmt));
     const g = svg.selectAll("g.r").data(rows).join("g").attr("transform", (r, i) => `translate(0,${24 + i * rowH})`)
       .attr("opacity", (r) => (r.eq < 3 ? 0.45 : 1));
     g.append("rect").attr("x", 0).attr("y", -6).attr("width", 9).attr("height", 9).attr("fill", (r) => r.u.color);
     g.append("text").attr("x", 14).attr("y", 3).text((r) => r.u.short);
     g.append("line").attr("class", "ci").attr("x1", (r) => x(r.lo)).attr("x2", (r) => x(r.hi)).attr("stroke", (r) => r.u.color);
-    g.filter((r) => r.prev != null).append("circle").attr("cx", (r) => x(Math.max(0, r.prev))).attr("r", 4).attr("fill", "none").attr("stroke", css("--fg")).attr("stroke-width", 1.2);
+    g.filter((r) => r.prev != null).append("circle").attr("cx", (r) => x(r.prev)).attr("r", 4).attr("fill", "none").attr("stroke", css("--fg")).attr("stroke-width", 1.2);
     g.append("circle").attr("cx", (r) => x(r.t)).attr("r", 4).attr("fill", css("--fg"));
-    g.append("title").text((r) => `${r.u.label}: ${pct(r.t)} (${pct(r.lo)}–${pct(r.hi)})${r.prev != null ? `; last week ${pct(r.prev)}` : ""}; support ${num(r.eq, 1)} sites`);
+    g.append("title").text((r) => `${r.u.label}: ${o.val(r.t)} (${o.val(r.lo)}–${o.val(r.hi)})${r.prev != null ? `; last week ${o.val(r.prev)}` : ""}; support ${num(r.eq, 1)} sites`);
     el.innerHTML = ""; el.appendChild(svg.node());
   }
 
-  function trendChart(el, c) {
+  // a weekly series of [estimate, low, high] (null for weeks without one), from data/trends.json
+  function trendChart(el, series, o) {
     const T = S.trends;
-    if (!T || !T.species[c]) { el.innerHTML = '<div class="empty">No trend yet.</div>'; return; }
-    const pts = T.weeks.map((w, i) => ({ w, i, v: T.species[c].pao[i] })).filter((p) => p.v);
+    if (!T || !series) { el.innerHTML = '<div class="empty">No trend yet.</div>'; return; }
+    const pts = T.weeks.map((w, i) => ({ w, i, v: series[i] })).filter((p) => p.v);
     if (pts.length < 2) { el.innerHTML = '<div class="empty">Trend appears once two weeks are in.</div>'; return; }
     const W = Math.max(260, el.clientWidth || 320), H = 210, m = { l: 40, r: 28, t: 22, b: 30 };
     const x = d3.scalePoint().domain(T.weeks).range([m.l, W - m.r]);
-    const y = d3.scaleLinear().domain([0, Math.max(0.05, d3.max(pts, (p) => p.v[2]))]).nice().range([H - m.b, m.t]);
-    const svg = d3.create("svg").attr("width", W).attr("height", H).attr("role", "img").attr("aria-label", "Area used by week");
-    svg.append("text").attr("x", m.l).attr("y", 12).text("Area used by week, with 90% interval");
-    svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(d3.format(".0%")));
+    const y = d3.scaleLinear().domain([0, Math.max(o.floor, d3.max(pts, (p) => p.v[2]))]).nice().range([H - m.b, m.t]);
+    const svg = d3.create("svg").attr("width", W).attr("height", H).attr("role", "img").attr("aria-label", o.label);
+    svg.append("text").attr("x", m.l).attr("y", 12).text(o.title);
+    svg.append("g").attr("class", "axis").attr("transform", `translate(${m.l},0)`).call(d3.axisLeft(y).ticks(4).tickFormat(o.fmt));
     const lab = (w) => { const e = S.index.weeks.find((x) => x.week === w); if (!e) return w; const a = d8(e.start); return `${MONTHS[a.m - 1]} ${a.d}`; };
     const every = Math.ceil(T.weeks.length / 6);
     svg.append("g").attr("class", "axis").attr("transform", `translate(0,${H - m.b})`)
@@ -352,8 +400,201 @@
       .attr("d", d3.line().x((p) => x(p.w)).y((p) => y(p.v[0])));
     svg.selectAll("circle.p").data(pts).join("circle").attr("cx", (p) => x(p.w)).attr("cy", (p) => y(p.v[0]))
       .attr("r", (p) => (p.w === S.doc.week ? 5 : 3)).attr("fill", css("--accent"))
-      .append("title").text((p) => `${lab(p.w)}: ${pct(p.v[0], 1)} (${pct(p.v[1], 1)}–${pct(p.v[2], 1)})`);
+      .append("title").text((p) => `${lab(p.w)}: ${o.val(p.v[0])} (${o.val(p.v[1])}–${o.val(p.v[2])})`);
     el.innerHTML = ""; el.appendChild(svg.node());
+  }
+
+  // ------------------------------------------------------------------------------------------ guilds
+  function fillGuilds() {
+    const sel = $("#guild"), groups = [];
+    S.gdefs.forEach((g) => { if (!groups.includes(g.group)) groups.push(g.group); });
+    const det = S.doc?.species?.det_sites;
+    let h = '<option value="">All species</option>';
+    for (const grp of groups) {
+      h += `<optgroup label="${esc(grp || "Guilds")}">` + S.gdefs.filter((g) => g.group === grp).map((g) => {
+        const e = S.gIndex[g.key];
+        const n = det ? (e ? e.members.filter((j) => det[j] > 0).length : 0) : null;
+        return `<option value="${esc(g.key)}">${esc(g.label)}${n == null ? "" : ` (${n})`}</option>`;
+      }).join("") + "</optgroup>";
+    }
+    sel.innerHTML = h;
+    sel.value = S.guild || "";
+  }
+
+  // before the first bird data: a guild's definition, so the list can be reviewed
+  function previewGuild(k) {
+    const g = k && guildDef(k);
+    $("#map-caption").innerHTML = g ? `<b>${esc(g.label)}</b>${g.group ? ` <span class="tag">${esc(g.group)}</span>` : ""} ` +
+      `${esc(g.note || "")} Its map opens with the first week of bird data.`
+      : "The species search and guild maps open with the first week of bird data. Until then the map shows the AGIKS habitat layer, and the guild list shows what each guild holds.";
+  }
+
+  function renderGuildPanel() {
+    const el = $("#guild-panel"), sp = S.doc?.species;
+    const g = S.guild && S.gIndex[S.guild];
+    if (!sp || !g || !g.richness || S.sp) { el.hidden = true; return; }
+    const def = guildDef(S.guild), R = g.richness, dR = g.d_richness;
+    const rows = speciesRows().filter((r) => inGuild(r.c, S.guild)).sort((a, b) => b.pao - a.pao || a.name.localeCompare(b.name));
+    const nDet = g.members.filter((j) => sp.det_sites[j] > 0).length;
+    const up = rows.filter((r) => credPao(r.dp) > 0).length, dn = rows.filter((r) => credPao(r.dp) < 0).length;
+    const dc = dR ? (dR[3] > 0 ? "up" : dR[3] < 0 ? "down" : "") : "";
+    el.hidden = false;
+    el.innerHTML = `<button class="btn close" aria-label="Close">✕</button>
+      <h3>${esc(def.label)}${def.group ? ` <span class="tag">${esc(def.group)}</span>` : ""}</h3>
+      ${def.note ? `<div class="muted">${esc(def.note)}</div>` : ""}
+      <div class="row">
+        <div class="stat"><div class="k">Species at sites</div><div class="v">${nDet}</div><div class="muted">detected at this week's hotspot sites</div></div>
+        <div class="stat"><div class="k" title="Expected number of the guild's species using a 500 m site, averaged over Rhode Island: the sum of their areas used">Species per site, statewide</div><div class="v">${num(R[0], 2)}</div><div class="muted">${num(R[1], 2)}–${num(R[2], 2)}, 90% interval</div></div>
+        <div class="stat"><div class="k">Change since last week</div><div class="v ${dc}">${dR ? signed(dR[0], 2) : "–"}</div><div class="muted">${dR ? `${signed(dR[1], 2)} to ${signed(dR[2], 2)}, 98% interval` : "no previous week"}</div></div>
+        <div class="stat"><div class="k">Credible shifts in area used</div><div class="v">${sp.d_pao ? `<span class="up">▲${up}</span> <span class="down">▼${dn}</span>` : "–"}</div><div class="muted">species in the guild</div></div>
+      </div>
+      <div class="charts"><div id="g-class"></div><div id="g-trend"></div></div>
+      <div id="g-members"></div>`;
+    $(".close", el).addEventListener("click", () => selectGuild(""));
+    const cls = S.units.map((u, k) => ({ u, t: g.by_class[k][0], lo: g.by_class[k][1], hi: g.by_class[k][2],
+      prev: g.prev_by_class ? g.prev_by_class[k] : null, eq: S.doc.classes[k].site_eq }));
+    const top = d3.max(cls, (r) => Math.max(r.hi, r.prev || 0)) || 0;
+    habitatDots($("#g-class"), cls, { max: top > 1 ? Math.ceil(top) : 1, fmt: d3.format("~g"), val: (v) => num(v, 2),
+      title: "Guild species at an all-habitat site (● this week, ○ last week)" });
+    trendChart($("#g-trend"), S.trends?.guilds?.[S.guild], { fmt: d3.format("~g"), val: (v) => num(v, 2), floor: 0.5,
+      title: "Species per site statewide by week, 90% interval", label: "Guild species per site by week" });
+    const MAX = 30;
+    $("#g-members").innerHTML = rows.length ? `<div class="table-wrap"><table><thead><tr><th>Species</th><th class="num">Area used</th>
+      <th class="num">Change</th><th class="num">Sites detected</th><th>Top habitat</th></tr></thead><tbody>` +
+      rows.slice(0, MAX).map((r) => {
+        const f = credPao(r.dp), u = S.units[r.best];
+        return `<tr class="click" data-c="${r.c}"><td title="${esc(sci(r.c))}">${esc(r.name)}${statusTag(r.c)}</td><td class="num">${pct(r.pao, r.pao < 0.1 ? 1 : 0)}</td>
+          <td class="num ${f > 0 ? "up" : f < 0 ? "down" : "flat"}">${r.dp ? pp(r.dp[0]) : "–"}</td><td class="num">${r.det}/${S.doc.effort.sites}</td>
+          <td><span class="sw" style="background:${u.color}"></span>${esc(u.short)}</td></tr>`;
+      }).join("") + `</tbody></table></div>${rows.length > MAX ? `<div class="muted" style="margin-top:6px">+${rows.length - MAX} more in the species list below.</div>` : ""}`
+      : '<div class="empty">None of the guild was detected at this week\'s sites.</div>';
+    $("#g-members").querySelectorAll("tr.click").forEach((tr) => tr.addEventListener("click", () => selectSpecies(tr.dataset.c)));
+  }
+
+  function renderCaption() {
+    const el = $("#map-caption"), d = S.doc;
+    if (!d.species) { el.textContent = `${d.note || "Not modelled this week."} The map shows the AGIKS habitat layer.`; return; }
+    const clear = '<button type="button" class="link" data-act="clear">✕ clear</button>';
+    const mode = mapMode();
+    if (S.miss) {
+      el.innerHTML = `<b>${esc(nm(S.miss))}</b> was reported in Rhode Island on ${(d.statewide.days || {})[S.miss] || 0} of ` +
+        `${d.effort.statewide_days || 7} days this week, but not on an eligible visit to a modelled hotspot, so it isn't mapped. ${clear}`;
+    } else if (mode === "sp") {
+      const sp = d.species, j = S.sIndex[S.sp], dp = sp.d_pao ? sp.d_pao[j] : null, f = credPao(dp);
+      const back = S.guild ? `<button type="button" class="link" data-act="guild">← back to ${esc(guildDef(S.guild).label)}</button>` : clear;
+      el.innerHTML = `<b>${esc(nm(S.sp))}</b>${statusTag(S.sp)} · area used ${pct(sp.pao[j][0], 1)} <span class="flat">(${pct(sp.pao[j][1], 1)}–${pct(sp.pao[j][2], 1)})</span>` +
+        (dp ? ` · <span class="${f > 0 ? "up" : f < 0 ? "down" : ""}">${pp(dp[0])}</span> since last week` : "") +
+        ` · detected at ${sp.det_sites[j]} of ${d.effort.sites} sites · <a href="#species-panel">details</a> · ${back}`;
+    } else if (mode === "guild") {
+      const g = S.gIndex[S.guild], R = g.richness, dR = g.d_richness;
+      const nDet = g.members.filter((j) => d.species.det_sites[j] > 0).length;
+      el.innerHTML = `<b>${esc(guildDef(S.guild).label)}</b> · ${nDet} species at sites this week · ${num(R[0], 2)} expected per site statewide ` +
+        `<span class="flat">(${num(R[1], 2)}–${num(R[2], 2)})</span>` +
+        (dR ? ` · <span class="${dR[3] > 0 ? "up" : dR[3] < 0 ? "down" : ""}">${signed(dR[0], 2)}</span> since last week` : "") + ` · ${clear}`;
+    } else if (S.guild) {
+      el.innerHTML = `No species of <b>${esc(guildDef(S.guild).label)}</b> were recorded at hotspot sites in the weeks on hand. ${clear}`;
+    } else {
+      el.textContent = "Search a species or pick a guild to map it. Until then the map shows the AGIKS habitat layer.";
+    }
+    el.querySelectorAll("[data-act]").forEach((b) => b.addEventListener("click", () => {
+      if (b.dataset.act === "guild") selectSpecies(null);
+      else { S.miss = null; S.sp = null; selectGuild(""); }
+    }));
+  }
+
+  // ------------------------------------------------------------------------------------------ species search
+  function buildFind() {
+    const d = S.doc, items = [];
+    if (d.species) {
+      const rows = speciesRows(), have = new Set(rows.map((r) => r.c));
+      rows.forEach((r) => items.push({ c: r.c, map: true, pao: r.pao }));
+      Object.entries(d.statewide?.days || {}).forEach(([c, n]) => { if (!have.has(c) && S.names[c]) items.push({ c, map: false, days: n, pao: 0 }); });
+    }
+    items.forEach((it) => {
+      it.name = nm(it.c); it.sci = sci(it.c); it.band = band(it.c).toLowerCase();
+      it.n = norm(it.name); it.s = norm(it.sci); it.words = `${it.n} ${it.s}`.split(" ");
+    });
+    S.find = items;
+  }
+
+  function findScore(it, q, qt) {
+    if (q === it.band || q === it.c) return 0;                                   // SALS, sstspa
+    if (it.n.startsWith(q)) return 1;                                            // salt...
+    if (qt.every((t) => it.words.some((w) => w.startsWith(t)))) return 2;        // salt spar, ammo caud
+    if (it.s.startsWith(q) || (it.band && q.length >= 2 && !q.includes(" ") && it.band.startsWith(q))) return 3;
+    if (it.n.includes(q) || it.s.includes(q)) return 4;
+    return 9;
+  }
+
+  function runFind() {
+    const q = norm($("#find").value), qt = q.split(" ").filter(Boolean);
+    let hits, head = "";
+    if (!q) {             // nothing typed: the most widespread species this week (in the guild, if one is picked)
+      hits = S.find.filter((it) => it.map && (!S.guild || inGuild(it.c, S.guild))).sort((a, b) => b.pao - a.pao).slice(0, 8);
+      head = hits.length ? (S.guild ? `Most widespread of ${guildDef(S.guild).label} this week` : "Most widespread this week") : "";
+    } else {
+      const g = (it) => (S.guild && inGuild(it.c, S.guild) ? 1 : 0);
+      hits = S.find.map((it) => ({ it, s: findScore(it, q, qt) })).filter((x) => x.s < 9)
+        .sort((a, b) => a.s - b.s || b.it.map - a.it.map || g(b.it) - g(a.it) || b.it.pao - a.it.pao || a.it.name.localeCompare(b.it.name))
+        .slice(0, 12).map((x) => x.it);
+      head = hits.length ? "" : "No species by that name in this week's data";
+    }
+    S.hits = hits; S.at = hits.length && q ? 0 : -1; S.head = head;
+    drawFind(true);
+  }
+
+  function drawFind(show) {
+    const ul = $("#find-list"), inp = $("#find");
+    let h = "";
+    if (show) {
+      const nd = S.doc?.effort?.statewide_days || 7;
+      h = (S.head ? `<li class="head" role="presentation">${esc(S.head)}</li>` : "") + S.hits.map((it, i) => {
+        const gl = (S.guildOf[it.c] || []).map((k) => guildDef(k).label).join(", ");
+        const meta = it.map ? `${pct(it.pao, it.pao < 0.1 ? 1 : 0)} of RI${gl ? ` · ${esc(gl)}` : ""}` : `in RI ${it.days} of ${nd} days · not at modelled sites`;
+        return `<li role="option" id="find-${i}" data-i="${i}" class="${i === S.at ? "active" : ""}${it.map ? "" : " off"}" aria-selected="${i === S.at}">` +
+          `<span class="l1"><span class="nm">${esc(it.name)}</span>${it.band ? `<span class="code">${esc(it.band.toUpperCase())}</span>` : ""}</span>` +
+          `<span class="sci">${esc(it.sci)}</span><span class="meta">${meta}</span></li>`;
+      }).join("");
+    }
+    ul.innerHTML = h;
+    ul.hidden = !h;
+    inp.setAttribute("aria-expanded", String(!!h));
+    if (S.at >= 0 && h) inp.setAttribute("aria-activedescendant", `find-${S.at}`); else inp.removeAttribute("aria-activedescendant");
+    ul.querySelectorAll("li[data-i]").forEach((li) => li.addEventListener("mousedown", (e) => { e.preventDefault(); pickFind(+li.dataset.i); }));
+    const act = ul.querySelector("li.active");
+    if (act) act.scrollIntoView({ block: "nearest" });
+  }
+
+  function pickFind(i) {
+    const it = S.hits[i];
+    if (!it) return;
+    drawFind(false);
+    if (it.map) selectSpecies(it.c);
+    else { S.sp = null; S.miss = it.c; renderSpecies(); refresh(); }
+    $("#find").blur();
+  }
+
+  function initFind() {
+    const inp = $("#find");
+    inp.addEventListener("input", () => {
+      if (!inp.value.trim() && (S.sp || S.miss)) { S.miss = null; S.sp = null; renderSpecies(); refresh(); }
+      runFind();
+    });
+    inp.addEventListener("focus", () => { if (!inp.disabled && S.doc?.species) { inp.select(); runFind(); } });
+    inp.addEventListener("blur", () => setTimeout(() => { if (document.activeElement !== inp) { drawFind(false); syncFind(); } }, 150));
+    inp.addEventListener("keydown", (e) => {
+      const n = S.hits.length;
+      if (e.key === "ArrowDown" && n) { e.preventDefault(); S.at = (S.at + 1) % n; drawFind(true); }
+      else if (e.key === "ArrowUp" && n) { e.preventDefault(); S.at = (S.at - 1 + n) % n; drawFind(true); }
+      else if (e.key === "Enter") { e.preventDefault(); if (n) pickFind(S.at >= 0 ? S.at : 0); }
+      else if (e.key === "Escape") { drawFind(false); inp.blur(); }
+    });
+  }
+
+  function syncFind() {           // the search box shows what's mapped (left alone while someone is typing)
+    const inp = $("#find");
+    if (document.activeElement === inp) return;
+    inp.value = S.sp ? nm(S.sp) : S.miss ? nm(S.miss) : "";
   }
 
   // ------------------------------------------------------------------------------------------ arrivals and departures
@@ -382,14 +623,7 @@
     habLayer = L.imageOverlay("static/habitat_map.png", [[hm.south, hm.west], [hm.north, hm.east]], { opacity: 0.6, className: "pixelated" }).addTo(map);
     L.geoJSON(outlines, { style: { color: css("--muted"), weight: 0.8, fill: false }, interactive: false }).addTo(map);
     siteLayer = L.layerGroup().addTo(map);
-    $("#map-species").addEventListener("change", (e) => selectSpecies(e.target.value));
-    ["#show-habitat", "#show-psi", "#show-sites"].forEach((id) => $(id).addEventListener("change", updateMap));
-  }
-
-  function fillMapSpecies() {
-    const rows = speciesRows().sort((a, b) => a.name.localeCompare(b.name));
-    $("#map-species").innerHTML = '<option value="">Habitat only (no species)</option>' +
-      rows.map((r) => `<option value="${r.c}">${esc(r.name)}</option>`).join("");
+    ["#show-habitat", "#show-psi", "#show-sites"].forEach((id) => $(id).addEventListener("change", () => { if (S.doc) updateMap(); else legend(null); }));
   }
 
   const inv = (x, y) => [(2 * Math.atan(Math.exp(y / 6378137)) - Math.PI / 2) * 180 / Math.PI, x / 6378137 * 180 / Math.PI];
@@ -406,59 +640,109 @@
     return S._ud;
   }
 
+  function mapMode() {
+    const d = S.doc;
+    if (!d || !d.species) return null;
+    if (S.sp && S.sp in S.sIndex) return "sp";
+    if (S.guild && S.gIndex[S.guild]?.richness) return "guild";
+    return null;
+  }
+
+  // predicted site use summed over species j in js, on every grid cell (one species: its site use, a guild: its
+  // expected number of species per site)
+  function surface(js) {
+    const g = S.grid, D = unitDensities(), th = S.doc.species.theta, out = new Float32Array(g.col.length);
+    const lams = js.map((j) => th[j].map((t) => -Math.log(Math.max(1e-9, 1 - Math.min(t, 0.999999)))));
+    for (let i = 0; i < out.length; i++) {
+      const row = D[i];
+      let tot = 0;
+      for (const lam of lams) {
+        let eta = 0;
+        for (let k = 0; k < lam.length; k++) eta += row[k] * lam[k];
+        tot += 1 - Math.exp(-eta);
+      }
+      out[i] = tot;
+    }
+    return out;
+  }
+
+  function paint(vals, vmax) {
+    const g = S.grid, d = S.doc;
+    const cv = document.createElement("canvas"); cv.width = g.cols; cv.height = g.rows;
+    const ctx = cv.getContext("2d"), img = ctx.createImageData(g.cols, g.rows);
+    for (let i = 0; i < g.col.length; i++) {
+      const rgb = d3.rgb(d3.interpolateViridis(Math.min(1, vals[i] / vmax)));
+      const o = 4 * (g.row[i] * g.cols + g.col[i]);
+      const supported = !d.support || d.support[i] <= 60;
+      img.data[o] = rgb.r; img.data[o + 1] = rgb.g; img.data[o + 2] = rgb.b; img.data[o + 3] = supported ? 215 : 60;
+    }
+    ctx.putImageData(img, 0, 0);
+    const [s, w] = inv(g.x0, g.y1 - g.rows * g.cell), [n, e] = inv(g.x0 + g.cols * g.cell, g.y1);
+    psiLayer = L.imageOverlay(cv.toDataURL(), [[s, w], [n, e]], { opacity: 0.85, className: "pixelated" }).addTo(map);
+  }
+
+  const niceMax = (v) => (v <= 1 ? 1 : v <= 5 ? Math.ceil(v * 2) / 2 : Math.ceil(v));
+
   function updateMap() {
     const d = S.doc, showHab = $("#show-habitat").checked, showPsi = $("#show-psi").checked, showSites = $("#show-sites").checked;
-    if (showHab) { habLayer.addTo(map); habLayer.setOpacity(S.sp && showPsi ? 0.25 : 0.6); } else habLayer.remove();
+    const mode = mapMode();
+    if (showHab) { habLayer.addTo(map); habLayer.setOpacity(mode && showPsi ? 0.25 : 0.6); } else habLayer.remove();
     if (psiLayer) { psiLayer.remove(); psiLayer = null; }
-    const j = S.sp != null ? S.sIndex[S.sp] : null;
-    if (j != null && showPsi && d.species) {
-      const g = S.grid, D = unitDensities(), lam = d.species.theta[j].map((t) => -Math.log(Math.max(1e-9, 1 - Math.min(t, 0.999999))));
-      const cv = document.createElement("canvas"); cv.width = g.cols; cv.height = g.rows;
-      const ctx = cv.getContext("2d"), img = ctx.createImageData(g.cols, g.rows);
-      for (let i = 0; i < g.col.length; i++) {
-        let eta = 0; const row = D[i];
-        for (let k = 0; k < lam.length; k++) eta += row[k] * lam[k];
-        const psi = 1 - Math.exp(-eta);
-        const rgb = d3.rgb(d3.interpolateViridis(psi));
-        const o = 4 * (g.row[i] * g.cols + g.col[i]);
-        const supported = !d.support || d.support[i] <= 60;
-        img.data[o] = rgb.r; img.data[o + 1] = rgb.g; img.data[o + 2] = rgb.b; img.data[o + 3] = supported ? 215 : 60;
-      }
-      ctx.putImageData(img, 0, 0);
-      const [s, w] = inv(g.x0, g.y1 - g.rows * g.cell), [n, e] = inv(g.x0 + g.cols * g.cell, g.y1);
-      psiLayer = L.imageOverlay(cv.toDataURL(), [[s, w], [n, e]], { opacity: 0.85, className: "pixelated" }).addTo(map);
+    const gm = mode === "guild" ? S.gIndex[S.guild].members : null;
+    let scale = null;
+    if (mode && showPsi) {
+      const vals = surface(mode === "sp" ? [S.sIndex[S.sp]] : gm);
+      const vmax = mode === "sp" ? 1 : niceMax(d3.max(vals) || 0);
+      paint(vals, vmax);
+      scale = { mode, vmax };
     }
     siteLayer.clearLayers();
     if (showSites && d.sites) {
-      const det = j != null ? Object.fromEntries((d.detections[S.sp] || []).map(([i, n]) => [i, n])) : null;
+      let det = null, cnt = null, who = null, cmax = 1;
+      if (mode === "sp") det = Object.fromEntries((d.detections[S.sp] || []).map(([i, n]) => [i, n]));
+      if (mode === "guild") {
+        cnt = new Array(d.sites.length).fill(0); who = d.sites.map(() => []);
+        gm.forEach((j) => { const c = d.species.codes[j]; (d.detections[c] || []).forEach(([i]) => { cnt[i]++; who[i].push(c); }); });
+        cmax = Math.max(1, ...cnt);
+      }
       d.sites.forEach(([loc, name, lat, lng, visits, dom, dens], i) => {
         if (lat == null) return;
-        const u = S.units[dom], hit = det ? det[i] : null;
-        const mk = L.circleMarker([lat, lng], {
-          radius: 3.5 + visits * 1.1, weight: det ? 1.6 : 1, color: det ? (hit ? css("--fg") : css("--muted")) : "#ffffff",
-          fillColor: det ? (hit ? css("--fg") : "#ffffff") : u.color, fillOpacity: det ? (hit ? 0.9 : 0.15) : 0.95 });
-        const top = dens.map((v, k) => [v, k]).sort((a, b) => b[0] - a[0]).slice(0, 3).filter((x) => x[0] > 0)
-          .map(([v, k]) => `<span class="sw" style="background:${S.units[k].color}"></span>${esc(S.units[k].short)} ${v}%`).join("<br>");
-        mk.bindPopup(`<h4>${esc(name || loc)}</h4>${visits} visits sampled this week` +
-          (det ? `<br><b>${esc(nm(S.sp))}</b>: ${hit ? `detected on ${hit} of ${visits}` : "not detected"}` : "") +
+        const u = S.units[dom], hit = det ? det[i] : null, k = cnt ? cnt[i] : 0;
+        const style = det ? { weight: 1.6, color: hit ? css("--fg") : css("--muted"), fillColor: hit ? css("--fg") : "#ffffff", fillOpacity: hit ? 0.9 : 0.15 }
+          : cnt ? { weight: 1.4, color: k ? css("--fg") : css("--muted"), fillColor: k ? css("--fg") : "#ffffff", fillOpacity: k ? 0.25 + 0.7 * k / cmax : 0.15 }
+            : { weight: 1, color: "#ffffff", fillColor: u.color, fillOpacity: 0.95 };
+        const mk = L.circleMarker([lat, lng], { radius: 3.5 + visits * 1.1, ...style });
+        const top = dens.map((v, kk) => [v, kk]).sort((a, b) => b[0] - a[0]).slice(0, 3).filter((x) => x[0] > 0)
+          .map(([v, kk]) => `<span class="sw" style="background:${S.units[kk].color}"></span>${esc(S.units[kk].short)} ${v}%`).join("<br>");
+        let what = "";
+        if (det) what = `<br><b>${esc(nm(S.sp))}</b>: ${hit ? `detected on ${hit} of ${visits}` : "not detected"}`;
+        if (cnt) {
+          const names = who[i].map(nm).sort();
+          what = `<br><b>${esc(guildDef(S.guild).label)}</b>: ${k ? `${k} species detected` : "none detected"}` +
+            (k ? `<div class="names" style="margin-top:2px">${esc(names.slice(0, 10).join(", "))}${k > 10 ? ` +${k - 10}` : ""}</div>` : "");
+        }
+        mk.bindPopup(`<h4>${esc(name || loc)}</h4>${visits} visits sampled this week${what}` +
           `<div style="margin-top:6px">${top}</div><div style="margin-top:6px"><a href="https://ebird.org/hotspot/${encodeURIComponent(loc)}" target="_blank" rel="noopener">eBird hotspot page</a></div>`);
         mk.addTo(siteLayer);
       });
     }
-    legend(j != null && showPsi);
+    legend(scale);
   }
 
-  function legend(psi) {
+  function legend(scale) {
     const el = $("#map-legend");
     const hab = `<div class="items">${S.legend.classes.map((c) => `<span title="${esc(c.label)}"><span class="sw" style="background:${c.color}"></span>${esc(c.short)}</span>`).join("")}</div>`;
     let ramp = "";
-    if (psi) {
+    if (scale) {
       const cv = document.createElement("canvas"); cv.width = 140; cv.height = 10;
       const ctx = cv.getContext("2d");
       for (let i = 0; i < 140; i++) { ctx.fillStyle = d3.interpolateViridis(i / 139); ctx.fillRect(i, 0, 1, 10); }
-      ramp = `<div class="ramp">Predicted use 0% <img src="${cv.toDataURL()}" alt="" width="140" height="10"> 100% · faded = habitat mix unlike any sampled site · ● detected ○ not detected</div>`;
+      const img = `<img src="${cv.toDataURL()}" alt="" width="140" height="10">`;
+      ramp = scale.mode === "sp"
+        ? `<div class="ramp"><span>Predicted use</span><span class="scale">0% ${img} 100%</span><span>faded = habitat mix unlike any sampled site · ● detected ○ not detected</span></div>`
+        : `<div class="ramp"><span>Expected ${esc(guildDef(S.guild).label)} species per site</span><span class="scale">0 ${img} ${scale.vmax}</span><span>faded = habitat mix unlike any sampled site · darker dots = more of the guild detected</span></div>`;
     }
-    el.innerHTML = (psi ? ramp : "") + ($("#show-habitat").checked ? hab : "");
+    el.innerHTML = ramp + ($("#show-habitat").checked ? hab : "");
   }
 
   boot().catch((e) => {
