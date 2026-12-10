@@ -1,0 +1,5 @@
+{
+ "about": "Rhode Island Wildlife Action Plan status by eBird species code, shown in the species table when filled in. Use 'SGCN' or 'SAPS' (Assessment Priority); leave a species out if it has neither. Source: RIDEM RIWAP database (https://dem.ri.gov/riwap-database).",
+ "version": "2025",
+ "status": {}
+}

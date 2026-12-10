@@ -1,0 +1,107 @@
+/* Light and dark follow the reader's system setting (same tokens as PPLT AGIKS's other dashboards). */
+:root {
+  color-scheme: light dark;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --fg: #1f1e1d; --muted: #6b6a64; --bg: #ffffff; --panel: #faf9f5; --line: #e5e4df; --line2: #d4d3cc;
+  --up: #12895f; --down: #c8541f; --neutral: #9a998f; --accent: #245a8f; --warn: #b26b00;
+  --chip-final: #e5f2eb; --chip-prov: #fbf0dc; --grid: #ecebe6; --zero: #b9b8b0;
+  --shadow: 0 4px 16px rgba(0,0,0,.10);
+}
+@media (prefers-color-scheme: dark) {
+  :root {
+    --fg: #f0efec; --muted: #a5a49b; --bg: #1a1a19; --panel: #232321; --line: #383835; --line2: #4a4a46;
+    --up: #39c28f; --down: #ef8a5a; --neutral: #7d7c74; --accent: #7fb0e6; --warn: #e0a040;
+    --chip-final: #1f3a2d; --chip-prov: #3d321c; --grid: #2c2c2a; --zero: #5b5a55; --shadow: 0 4px 16px rgba(0,0,0,.5);
+  }
+}
+* { box-sizing: border-box; }
+html { background: var(--bg); color: var(--fg); }
+body { margin: 0; font: 14px/1.45 var(--font); -webkit-font-smoothing: antialiased; }
+a { color: var(--accent); }
+.wrap { max-width: 1180px; margin: 0 auto; padding: 0 20px; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); }
+.muted { color: var(--muted); }
+.note { color: var(--warn); margin: 8px 0 0; }
+
+.top { border-bottom: 1px solid var(--line); background: var(--panel); padding: 22px 0 16px; }
+.brand { font-size: 12px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); font-weight: 600; }
+h1 { font-size: 30px; margin: 4px 0 6px; letter-spacing: -.01em; }
+.lede { margin: 0 0 14px; max-width: 760px; color: var(--muted); }
+h2 { font-size: 19px; margin: 0; }
+.weekbar { display: flex; gap: 8px; align-items: center; flex-wrap: wrap; }
+.btn, .select { font: inherit; color: var(--fg); background: var(--bg); border: 1px solid var(--line2);
+  border-radius: 6px; padding: 5px 9px; }
+.btn { cursor: pointer; }
+.btn:disabled { opacity: .4; cursor: default; }
+.chip { font-size: 12px; font-weight: 600; padding: 3px 9px; border-radius: 999px; }
+.chip.final { background: var(--chip-final); color: var(--up); }
+.chip.provisional { background: var(--chip-prov); color: var(--warn); }
+
+section { margin: 30px 0; }
+.sec-head { display: flex; align-items: baseline; gap: 14px; flex-wrap: wrap; margin-bottom: 10px; }
+.sec-head p { margin: 0; }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 22px; }
+.tile { background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px 14px; }
+.tile .k { font-size: 12px; color: var(--muted); }
+.tile .v { font-size: 24px; font-weight: 650; margin-top: 2px; }
+.tile .s { font-size: 12px; color: var(--muted); margin-top: 2px; }
+
+.table-wrap { overflow-x: auto; border: 1px solid var(--line); border-radius: 8px; }
+.table-wrap.tall { max-height: 620px; overflow-y: auto; }
+table { border-collapse: collapse; width: 100%; font-size: 13px; }
+th, td { padding: 7px 10px; border-bottom: 1px solid var(--line); text-align: left; vertical-align: middle; }
+th { position: sticky; top: 0; background: var(--panel); font-weight: 600; font-size: 12px; color: var(--muted);
+  white-space: nowrap; cursor: pointer; user-select: none; z-index: 1; }
+th.sorted::after { content: " \25BE"; }
+th.sorted.asc::after { content: " \25B4"; }
+td.num, th.num { text-align: right; font-variant-numeric: tabular-nums; }
+tr.click { cursor: pointer; }
+tr.click:hover td { background: var(--panel); }
+tr.thin td { color: var(--muted); }
+tr.open td { background: var(--panel); }
+tr.detail td { background: var(--panel); padding: 4px 10px 14px; }
+.sw { display: inline-block; width: 11px; height: 11px; border-radius: 2px; margin-right: 7px; vertical-align: -1px;
+  border: 1px solid rgba(0,0,0,.15); }
+.up { color: var(--up); font-weight: 600; }
+.down { color: var(--down); font-weight: 600; }
+.flat { color: var(--muted); }
+.tag { display: inline-block; font-size: 11px; padding: 1px 6px; border-radius: 4px; border: 1px solid var(--line2);
+  color: var(--muted); margin-left: 4px; }
+.tag.sgcn { border-color: var(--down); color: var(--down); }
+.names { color: var(--muted); font-size: 12px; }
+svg text { fill: var(--fg); font: 11px var(--font); }
+svg .axis line, svg .axis path { stroke: var(--line2); }
+svg .axis text { fill: var(--muted); }
+.ci { stroke-width: 2; stroke-linecap: round; }
+
+.map-controls, .table-tools { display: flex; gap: 14px; align-items: center; flex-wrap: wrap; margin-bottom: 8px; }
+#map { height: 600px; border: 1px solid var(--line); border-radius: 8px; background: var(--panel); }
+.leaflet-image-layer.pixelated { image-rendering: pixelated; }
+.legend { display: flex; gap: 18px; flex-wrap: wrap; margin-top: 8px; font-size: 12px; color: var(--muted); }
+.legend .items { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+.legend .ramp { display: flex; align-items: center; gap: 6px; }
+.legend canvas { border-radius: 2px; }
+.leaflet-popup-content { font: 13px/1.4 var(--font); }
+.leaflet-popup-content h4 { margin: 0 0 4px; font-size: 14px; }
+
+.panel { border: 1px solid var(--line); border-radius: 8px; padding: 14px 16px; margin-bottom: 12px; background: var(--panel); }
+.panel h3 { margin: 0 0 2px; font-size: 17px; }
+.panel .sci { font-style: italic; color: var(--muted); }
+.panel .row { display: flex; gap: 22px; flex-wrap: wrap; margin-top: 10px; }
+.panel .stat .k { font-size: 12px; color: var(--muted); }
+.panel .stat .v { font-size: 18px; font-weight: 650; }
+.charts { display: grid; grid-template-columns: minmax(300px, 1.3fr) minmax(260px, 1fr); gap: 18px; margin-top: 10px; }
+@media (max-width: 800px) { .charts { grid-template-columns: 1fr; } }
+.close { float: right; }
+
+.two { display: grid; grid-template-columns: 1fr 1fr; gap: 18px; }
+@media (max-width: 800px) { .two { grid-template-columns: 1fr; } }
+.two h3 { font-size: 15px; margin: 0 0 8px; }
+
+.methods details { border-top: 1px solid var(--line); padding: 10px 0; }
+.methods summary { cursor: pointer; font-weight: 600; }
+.methods p, .methods li { max-width: 860px; }
+code { font-size: 12.5px; background: var(--panel); padding: 1px 4px; border-radius: 4px; }
+.foot { border-top: 1px solid var(--line); color: var(--muted); font-size: 12px; padding: 16px 20px 40px; }
+.empty { padding: 14px; color: var(--muted); }

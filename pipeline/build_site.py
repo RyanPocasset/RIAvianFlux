@@ -1,0 +1,36 @@
+"""Assemble _site/ for GitHub Pages: the page, the habitat layer and the derived weekly data."""
+from __future__ import annotations
+
+import shutil
+
+from common import DATA, ROOT, SITE, STATIC, log, read_json, write_json
+
+
+def build():
+    if SITE.exists():
+        shutil.rmtree(SITE)
+    (SITE / "data" / "weeks").mkdir(parents=True)
+    (SITE / "static").mkdir(parents=True)
+    for f in (ROOT / "page").rglob("*"):
+        if f.is_file():
+            dst = SITE / f.relative_to(ROOT / "page")
+            dst.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(f, dst)
+    for name in ("habitat_map.png", "habitat_map.json", "outlines.json", "grid.json", "habitat_classes.json",
+                 "riwap_status.json"):
+        if (STATIC / name).exists():
+            shutil.copy2(STATIC / name, SITE / "static" / name)
+    index = read_json(DATA / "index.json", {"weeks": []})
+    write_json(SITE / "data" / "index.json", index)
+    for e in index.get("weeks", []):
+        src = DATA / "weeks" / f"{e['week']}.json"
+        if src.exists():
+            shutil.copy2(src, SITE / "data" / "weeks" / src.name)
+    if (DATA / "trends.json").exists():
+        shutil.copy2(DATA / "trends.json", SITE / "data" / "trends.json")
+    (SITE / ".nojekyll").write_text("")
+    log(f"site: {sum(1 for _ in SITE.rglob('*') if _.is_file())} files")
+
+
+if __name__ == "__main__":
+    build()

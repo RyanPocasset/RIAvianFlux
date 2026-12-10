@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Rhode Island Avian Flux · PPLT AGIKS</title>
+<meta name="description" content="Weekly bird use of Rhode Island's habitats, from repeat eBird visits to established hotspots, modelled by AGIKS habitat density and mapped statewide.">
+<meta name="author" content="PPLT AGIKS, Pocasset Pokanoket Land Trust">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Cpath d='M4 20c6-1 9-6 12-11 2 4 6 7 12 7-5 2-9 6-12 11-2-4-6-6-12-7z' fill='%23245a8f'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<link rel="stylesheet" href="style.css">
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script src="vendor/d3.v7.min.js"></script>
+</head>
+<body>
+<header class="top">
+  <div class="wrap">
+    <div class="brand">PPLT AGIKS · Pocasset Pokanoket Land Trust</div>
+    <h1>Rhode Island Avian Flux</h1>
+    <p class="lede">Week-by-week bird use of Rhode Island's habitats. Repeat eBird visits to established hotspots feed an
+      occupancy model built on AGIKS habitat density, mapped statewide.</p>
+    <div class="weekbar">
+      <button id="prev" class="btn" aria-label="Previous week">&#9664;</button>
+      <label class="sr" for="week">Week</label>
+      <select id="week" class="select"></select>
+      <button id="next" class="btn" aria-label="Next week">&#9654;</button>
+      <span id="status" class="chip"></span>
+      <span id="weekmeta" class="muted"></span>
+    </div>
+    <p id="weeknote" class="note" hidden></p>
+  </div>
+</header>
+
+<main class="wrap">
+  <section id="tiles" class="tiles" aria-label="This week"></section>
+
+  <section id="habitat-sec">
+    <div class="sec-head">
+      <h2>Habitat flux</h2>
+      <p class="muted">How each habitat's birds changed since the previous week. Click a row for the species behind it.</p>
+    </div>
+    <div id="habitat-table" class="table-wrap"></div>
+  </section>
+
+  <section id="map-sec">
+    <div class="sec-head">
+      <h2>Map</h2>
+      <p class="muted">Pick a species to map its predicted site use. Dots are this week's hotspot sites.</p>
+    </div>
+    <div class="map-controls">
+      <label class="sr" for="map-species">Species</label>
+      <select id="map-species" class="select"><option value="">Habitat only (no species)</option></select>
+      <label><input type="checkbox" id="show-habitat" checked> AGIKS habitat</label>
+      <label><input type="checkbox" id="show-psi" checked> Predicted use</label>
+      <label><input type="checkbox" id="show-sites" checked> Sites</label>
+    </div>
+    <div id="map" role="region" aria-label="Map of Rhode Island habitat, sites and predicted site use"></div>
+    <div id="map-legend" class="legend"></div>
+  </section>
+
+  <section id="species-sec">
+    <div class="sec-head">
+      <h2>Species</h2>
+      <p class="muted">Share of Rhode Island each species used this week (proportion of area occupied), with its change from last week.</p>
+    </div>
+    <div class="table-tools">
+      <label class="sr" for="sp-search">Find a species</label>
+      <input id="sp-search" class="select" type="search" placeholder="Find a species">
+      <label><input type="checkbox" id="sp-changed"> Credible changes only</label>
+    </div>
+    <div id="species-panel" class="panel" hidden></div>
+    <div id="species-table" class="table-wrap tall"></div>
+  </section>
+
+  <section id="moves-sec">
+    <div class="sec-head">
+      <h2>Arrivals and departures</h2>
+      <p class="muted">Arrivals: first reported anywhere in Rhode Island in three weeks or more. Departures: on sites last week and reported nowhere in the state this week.</p>
+    </div>
+    <div class="two">
+      <div id="arrivals"></div>
+      <div id="departures"></div>
+    </div>
+  </section>
+
+  <section id="methods-sec" class="methods">
+    <h2>How it works</h2>
+    <details open>
+      <summary>Sites and visits</summary>
+      <p>Each week the sites are <b>established eBird hotspots</b> (at least 20 checklists all-time) that had <b>at
+        least two eligible visits</b> that week. That activity gate keeps only places with real repeat coverage.
+        Personal locations are left out. Up to four visits per site are drawn at random, spread across days.
+        A visit is a complete checklist (all species reported), stationary or traveling, 5 minutes to 6 hours long,
+        at most 5 km and 10 observers. Shared copies of a group checklist count once. These filters follow eBird's
+        published best practices, with the distance tightened so a visit stays near its hotspot. A species' detections
+        summed over a site's visits make up its detection history there.</p>
+    </details>
+    <details>
+      <summary>Habitat density</summary>
+      <p>The AGIKS statewide bird-habitat layer crosswalks NOAA C-CAP 2016 land cover (1 m) with NWI 2014 wetlands
+        and RIGIS Soils 2025 drainage class into AGIKS cover-by-hydrology classes: dry outwash and wet-mesic forest,
+        red maple and Atlantic white cedar swamp, coastal and upland shrub, salt marsh, beach and flat, and the rest.
+        It is aggregated to 30 m class fractions. A site's <b>habitat density</b> is each class's share of the
+        classified land and water within 500 m of the hotspot. The densities act as the strata: a site counts toward
+        each habitat in proportion to how much of it surrounds the site.</p>
+    </details>
+    <details>
+      <summary>The occupancy model</summary>
+      <p>For each species and week, site use is <code>ψ = 1 − exp(−Σ h<sub>k</sub> λ<sub>k</sub>)</code>, with h
+        the site's habitat densities. A site is used if the species uses any of its habitat. The habitat occupancy
+        shown here, <code>1 − exp(−λ<sub>k</sub>)</code>, is the chance of use for a site made entirely of habitat k.
+        Detection on a visit of t hours is <code>1 − (1 − q)<sup>t<sup>γ</sup></sup></code>, with q the detection on a
+        one-hour visit and γ fitted each week across all species. Repeat visits separate use from detection.
+        Each habitat's rate is shrunk lightly toward the species' statewide rate, so thinly sampled habitats don't
+        swing on a site or two. Intervals are 90% site-bootstrap intervals: whole sites with their visits are
+        resampled 200 times.</p>
+    </details>
+    <details>
+      <summary>Statewide map and flux</summary>
+      <p>The fitted rates predict site use on a ~1 km grid from each cell's own habitat densities. The
+        <b>proportion of area occupied</b> (PAO) is the area-weighted mean over the state. Cells whose habitat mix is
+        unlike any sampled site that week are faded on the map. <b>Flux</b> is the change from the previous week in
+        PAO and in each habitat's occupancy. A change in PAO is marked credible when its 98% interval (paired bootstraps)
+        excludes zero. A change in a habitat's occupancy also has to be at least 10 percentage points. In simulation
+        that held chance flags to about 6% of unchanged species and 2% of unchanged habitat occupancies, and caught the
+        same real arrivals, departures and habitat shifts as looser rules.
+        <b>Community change</b> in a habitat is the Bray–Curtis dissimilarity between the two weeks' occupancies
+        across all species. It is shown against a noise floor, the dissimilarity between two bootstrap replicates of
+        the same week. <b>Gained</b> and <b>lost</b> species are credible changes from or to an occupancy under 5%.</p>
+    </details>
+    <details>
+      <summary>Read it with these limits</summary>
+      <ul>
+        <li>Hotspots aren't a random sample of Rhode Island: they lean coastal, accessible and birdy. The statewide
+          numbers are model-based predictions from habitat, not design-based estimates.</li>
+        <li>During migration birds move through within a week, so ψ is <i>use</i> of a site during the week, not
+          closed-season occupancy.</li>
+        <li>The habitat layer is C-CAP 2016. Land cover changed since then is not reflected.</li>
+        <li>eBird withholds sensitive species from its API, so they never appear here.</li>
+        <li>A habitat's occupancy <i>level</i> is less certain than its intervals suggest: in simulation, 90% intervals
+          covered the truth only about half the time for habitats with good sampling. Week-to-week <i>changes</i>,
+          statewide area used and the map held up. Read levels for thinly sampled habitats with care.</li>
+        <li>The newest week is <b>provisional</b> until its late checklists are in, about 10 days after it ends.</li>
+      </ul>
+    </details>
+    <details>
+      <summary>Sources</summary>
+      <ul>
+        <li>Bird data: eBird. An online database of bird distribution and abundance. Cornell Lab of Ornithology, Ithaca, New York. <a href="https://ebird.org" target="_blank" rel="noopener">ebird.org</a>, accessed through the eBird API 2.0.</li>
+        <li>Land cover: NOAA Office for Coastal Management, C-CAP high-resolution land cover, Rhode Island 2016.</li>
+        <li>Wetlands: U.S. Fish and Wildlife Service National Wetlands Inventory (2014), via RIGIS.</li>
+        <li>Soils: RIGIS Soils 2025 (NRCS SSURGO), drainage class. State and county boundaries: RIGIS.</li>
+        <li>Methods: Johnston et al. 2021, <i>Diversity and Distributions</i> 27:1265–1277; Strimas-Mackey et al. 2023, <i>Best Practices for Using eBird Data</i>; MacKenzie et al. 2002, <i>Ecology</i> 83:2248–2255.</li>
+        <li>Basemap © Esri, HERE, Garmin, © OpenStreetMap contributors. Built with Leaflet and d3.</li>
+      </ul>
+    </details>
+  </section>
+</main>
+
+<footer class="wrap foot">
+  <p>Bird data from <a href="https://ebird.org" target="_blank" rel="noopener">eBird.org</a>, Cornell Lab of Ornithology.
+    Produced by PPLT AGIKS, Pocasset Pokanoket Land Trust. © 2026 Pocasset Pokanoket Land Trust. All rights reserved.
+    <span id="built"></span></p>
+</footer>
+<script src="app.js"></script>
+</body>
+</html>

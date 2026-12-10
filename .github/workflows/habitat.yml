@@ -1,0 +1,46 @@
+name: Rebuild habitat layer
+
+# Run by hand (Actions > Rebuild habitat layer > Run workflow) when C-CAP, NWI or the RIGIS soils change, or after
+# editing the crosswalk in pipeline/build_habitat.py. Downloads about 450 MB, rebuilds static/ and republishes.
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write   # commit static/
+  actions: write    # start the refresh afterwards
+
+jobs:
+  rebuild:
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v6
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+          cache: pip
+
+      - name: Install dependencies
+        run: pip install -r requirements-habitat.txt
+
+      - name: Download sources and build
+        run: |
+          python pipeline/build_habitat.py --src "$RUNNER_TEMP/habitat_src" --download
+          python pipeline/build_habitat.py --src "$RUNNER_TEMP/habitat_src" --out static
+
+      - name: Commit and republish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add static
+          if git diff --cached --quiet; then
+            echo "Habitat layer unchanged."
+          else
+            git commit -m "Rebuild AGIKS habitat layer"
+            git pull --rebase --autostash
+            git push
+            gh workflow run refresh.yml --ref "${GITHUB_REF_NAME}"
+          fi
