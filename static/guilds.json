@@ -46,7 +46,7 @@
    "note": "Finches, crossbills, redpolls, siskins and Evening Grosbeak."},
   {"key": "corvids", "label": "Jays & crows", "group": "Landbirds", "families": ["Corvidae"]},
   {"key": "tidal_marsh", "label": "Tidal marsh specialists", "group": "Habitat guilds",
-   "add": ["Clapper Rail", "Willet", "Nelson's Sparrow", "Saltmarsh Sparrow", "Seaside Sparrow"],
+   "add": ["Clapper Rail", "Saltmarsh Willet", "Nelson's Sparrow", "Saltmarsh Sparrow", "Seaside Sparrow"],
    "note": "The five tidal-marsh specialists of the northeastern U.S. that SHARP (the Saltmarsh Habitat and Avian Research Program) follows."},
   {"key": "beach", "label": "Beach-nesting birds", "group": "Habitat guilds",
    "add": ["Piping Plover", "Least Tern", "American Oystercatcher"],

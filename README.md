@@ -206,7 +206,7 @@ species it can't find. The shipped set:
 - **Landbirds:** gamebirds; woodpeckers; aerial insectivores (swallows, swifts, nightjars and tyrant flycatchers,
   Nebel et al. 2010); chickadees, nuthatches, wrens and kinglets; thrushes and mimids; vireos; wood-warblers;
   sparrows and longspurs; blackbirds and orioles; cardinals, grosbeaks and tanagers; finches; jays and crows.
-- **Habitat guilds:** tidal marsh specialists (Clapper Rail, Willet, Nelson's, Saltmarsh and Seaside Sparrows,
+- **Habitat guilds:** tidal marsh specialists (Clapper Rail, Saltmarsh Willet, Nelson's, Saltmarsh and Seaside Sparrows,
   the northeastern tidal-marsh specialists SHARP follows); beach-nesting birds (Piping Plover, Least Tern, American
   Oystercatcher); grassland birds (the eight eastern grassland obligates of Wells and Rosenberg 1999, with Northern
   Harrier and Short-eared Owl).

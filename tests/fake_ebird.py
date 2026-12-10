@@ -31,7 +31,7 @@ SPECIES = [
     ("Sanderling", "Calidris alba", "sander", "Scolopacidae", "SAND", ["shore"]),
     ("Dunlin", "Calidris alpina", "dunlin", "Scolopacidae", "DUNL", ["shore", "salt_marsh"]),
     ("American Oystercatcher", "Haematopus palliatus", "ameoys", "Haematopodidae", "AMOY", ["shore"]),
-    ("Willet", "Tringa semipalmata", "willet1", "Scolopacidae", "WILL", ["salt_marsh"]),
+    ("Saltmarsh Willet", "Tringa semipalmata", "willet1", "Scolopacidae", "WILL", ["salt_marsh"]),
     ("Killdeer", "Charadrius vociferus", "killde", "Charadriidae", "KILL", ["grass_field", "developed_open"]),
     ("Great Blue Heron", "Ardea herodias", "grbher3", "Ardeidae", "GBHE", ["emergent_marsh", "salt_marsh"]),
     ("Great Egret", "Ardea alba", "greegr", "Ardeidae", "GREG", ["salt_marsh"]),
@@ -63,7 +63,7 @@ SPECIES = [
     ("Northern Cardinal", "Cardinalis cardinalis", "norcar", "Cardinalidae", "NOCA", ["upland_shrub", "developed_open"]),
     ("American Goldfinch", "Spinus tristis", "amegfi", "Fringillidae", "AMGO", ["grass_field", "upland_shrub"]),
 ]
-ISSF = ("Willet (Eastern)", "Tringa semipalmata semipalmata", "wilwil1", "willet1")   # rolls up to Willet
+ISSF = ("Saltmarsh Willet (Atlantic)", "Tringa semipalmata semipalmata", "wilwil1", "willet1")  # rolls up
 SPUH = ("duck sp.", "Anatinae sp.", "duck")                                            # dropped
 
 
