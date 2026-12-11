@@ -5,8 +5,10 @@ Work goes newest week first:
   2. for each target week: the five counties' checklist feeds for its 7 days (35 requests) and Rhode Island's
      daily species lists (7 requests); days are read again until 10 days after the fact, for late submissions
   3. for each target week: up to MAX_VISITS eligible checklists at each robust hotspot, in a random order spread
-     across days, always topping up the site with the fewest eligible visits first, so a budget cut leaves a
-     balanced random sample
+     across days. Hotspots fall in AGIKS habitat strata (strata.py); strata short of their share of Rhode
+     Island's area also take hotspots with fewer all-time checklists, and the fetch works on the stratum
+     furthest below its share first, topping up its site with the fewest eligible visits, so a budget cut
+     leaves a sample balanced across strata and across sites
 Everything lands in .cache/ebird (kept between runs by the Actions cache and never committed).
 """
 from __future__ import annotations
@@ -20,6 +22,7 @@ from collections import defaultdict
 from common import (CACHE, COUNTIES, MAX_FETCH_PER_SITE, MAX_HOURS, MAX_KM, MAX_OBSERVERS, MAX_VISITS,
                     MIN_ALLTIME_CHECKLISTS, MIN_HOURS, MIN_VISITS, PROTOCOLS, SEED, log, prev_week, read_json,
                     target_weeks, today_local, week_days, write_json)
+import strata as st
 from ebird import BudgetExhausted, Client
 
 EB = CACHE / "ebird"
@@ -87,17 +90,17 @@ def needs_read(day: dt.date, pulled: str | None, today: dt.date) -> bool:
     return (p - day).days < FINAL_LAG_DAYS and (today - p).days >= REREAD_EVERY_DAYS
 
 
-def candidates_for_week(week: str, hotspots: dict) -> dict:
-    """Robust hotspots with at least MIN_VISITS candidate checklists in the week, each with its checklists in
-    a seeded random order that alternates between days. Shared copies of a group checklist (same hotspot,
-    start time and species count) count once."""
+def week_checklists(week: str, hotspots: dict, min_all_time: int) -> dict:
+    """{locId: [(day, subId)]} for hotspots with at least min_all_time all-time checklists: the week's candidate
+    checklists (at least 2 species). Shared copies of a group checklist (same hotspot, start time and species
+    count) count once."""
     by_site, seen = defaultdict(list), set()
     for day in week_days(week):
         f = load_feed(day)
         for county in COUNTIES:
             for sub, loc, iso, nsp, hot, *_ in (f.get(county) or {}).get("rows", []):
                 h = hotspots.get(loc)
-                if not hot or not h or (h.get("all_time") or 0) < MIN_ALLTIME_CHECKLISTS:
+                if not hot or not h or (h.get("all_time") or 0) < min_all_time:
                     continue
                 if nsp is not None and nsp < 2:
                     continue
@@ -106,13 +109,41 @@ def candidates_for_week(week: str, hotspots: dict) -> dict:
                     continue
                 seen.add(key)
                 by_site[loc].append((day.isoformat(), sub))
+    return by_site
+
+
+def pool_counts(week: str, hotspots: dict, strata: dict) -> dict:
+    """Hotspots per stratum with MIN_VISITS candidate checklists in the week, at each all-time gateway."""
     out = {}
-    for loc, rows in by_site.items():
-        if len(rows) < MIN_VISITS:
-            continue
+    for gate in (MIN_ALLTIME_CHECKLISTS, 10, st.RELAXED_ALL_TIME):
+        n = [0] * st.NS
+        for loc, rows in week_checklists(week, hotspots, gate).items():
+            u = strata.get(loc)
+            if u is not None and len(rows) >= MIN_VISITS:
+                n[u] += 1
+        out[str(gate)] = n
+    return out
+
+
+def candidates_for_week(week: str, hotspots: dict, strata: dict | None = None) -> dict:
+    """Robust hotspots with at least MIN_VISITS candidate checklists in the week, each with its checklists in
+    a seeded random order that alternates between days. Robust means MIN_ALLTIME_CHECKLISTS all-time checklists,
+    or, in a stratum short of its share of Rhode Island's area among those, RELAXED_ALL_TIME."""
+    rows = {loc: r for loc, r in week_checklists(week, hotspots, MIN_ALLTIME_CHECKLISTS).items() if len(r) >= MIN_VISITS}
+    if strata is not None:
+        counts = [0] * st.NS
+        for loc in rows:
+            if strata.get(loc) is not None:
+                counts[strata[loc]] += 1
+        short = st.short_of_target(counts, len(rows))
+        for loc, r in week_checklists(week, hotspots, st.RELAXED_ALL_TIME).items():
+            if loc not in rows and len(r) >= MIN_VISITS and strata.get(loc) in short:
+                rows[loc] = r
+    out = {}
+    for loc, site_rows in rows.items():
         rng = random.Random(f"{SEED}|{week}|{loc}")
         days = defaultdict(list)
-        for d, sub in sorted(rows):
+        for d, sub in sorted(site_rows):
             days[d].append(sub)
         order = list(days)
         rng.shuffle(order)
@@ -200,19 +231,30 @@ def fetch_days(cl: Client, week: str, today: dt.date, feeds: bool = True):
                 write_json(EB / "species" / f"{day.isoformat()}.json", {"pulled": today.isoformat(), "taxa": taxa})
 
 
-def fetch_visits(cl: Client, week: str, hotspots: dict) -> dict:
-    cands = candidates_for_week(week, hotspots)
+def fetch_visits(cl: Client, week: str, hotspots: dict, strata: dict | None = None) -> dict:
+    cands = candidates_for_week(week, hotspots, strata)
     state = load_visits(week)
     fetched = state["fetched"]
-    heap = []
     rng = random.Random(f"{SEED}|{week}|order")
+    strata = strata or {}
+    stratum = {loc: (strata.get(loc) if strata.get(loc) is not None else st.NS) for loc in cands}   # NS: unplaced
+    target = list(st.targets(len(cands))) + [float("inf")]
+    heaps, members = defaultdict(list), defaultdict(list)
     for loc, seq in cands.items():
-        n_ok, tried = count_site(seq, fetched)
-        heapq.heappush(heap, (n_ok, rng.random(), loc))
+        heapq.heappush(heaps[stratum[loc]], (count_site(seq, fetched)[0], rng.random(), loc))
+        members[stratum[loc]].append(loc)
+
+    def fill(u):        # the stratum's usable sites so far, against its target
+        return sum(count_site(cands[x], fetched)[0] >= MIN_VISITS for x in members[u]) / target[u]
+
     new = 0
     try:
-        while heap:
-            n_ok, r, loc = heapq.heappop(heap)
+        while True:
+            live = [u for u, h in heaps.items() if h]
+            if not live:
+                break
+            u = min(live, key=lambda v: (fill(v), v))           # the stratum furthest below its target first
+            n_ok, r, loc = heapq.heappop(heaps[u])               # its site with the fewest eligible visits
             seq = cands[loc]
             n_ok, tried = count_site(seq, fetched)
             if n_ok >= MAX_VISITS or tried >= min(MAX_FETCH_PER_SITE, len(seq)):
@@ -223,7 +265,7 @@ def fetch_visits(cl: Client, week: str, hotspots: dict) -> dict:
             new += 1
             if new % 25 == 0:
                 write_json(EB / "visits" / f"{week}.json", state)
-            heapq.heappush(heap, (count_site(seq, fetched)[0], r, loc))
+            heapq.heappush(heaps[u], (count_site(seq, fetched)[0], r, loc))
     finally:
         write_json(EB / "visits" / f"{week}.json", state)
     done = 0
@@ -243,10 +285,11 @@ def main():
     try:
         fetch_reference(cl)
         hotspots = (read_json(EB / "hotspots.json") or {}).get("hotspots", {})
+        strata = st.hotspot_strata(hotspots)
         # the week before the window too, so the oldest week has a previous week to measure change from
         for week in weeks + [prev_week(weeks[-1])]:
             fetch_days(cl, week, today)
-            summary["weeks"][week] = fetch_visits(cl, week, hotspots)
+            summary["weeks"][week] = fetch_visits(cl, week, hotspots, strata)
             log(f"{week}: {summary['weeks'][week]} ({cl.calls} requests so far)")
         # daily species lists for three more weeks back, so arrivals in the oldest week can be checked
         for i in (2, 3, 4):

@@ -206,7 +206,7 @@
     $("#prev").disabled = i >= S.index.weeks.length - 1;
     $("#next").disabled = i <= 0;
     if (S.sp && !(S.sp in S.sIndex)) S.sp = null;
-    renderHeader(); renderTiles(); renderHabitat(); renderSpecies(); renderMoves();
+    renderHeader(); renderTiles(); renderHabitat(); renderSpecies(); renderMoves(); renderBalance();
     fillGuilds(); buildFind();
     $("#find").disabled = $("#guild").disabled = !doc.species;
     syncFind();
@@ -276,6 +276,31 @@
     }
     $("#tiles").innerHTML = tiles.map(([k, v, s]) =>
       `<div class="tile"><div class="k">${esc(k)}</div><div class="v">${esc(v)}</div><div class="s">${esc(s)}</div></div>`).join("");
+  }
+
+  // ------------------------------------------------------------------------------------------ sample balance
+  // the week's sites by habitat stratum against each stratum's share of Rhode Island, with the weight each
+  // stratum's sites carry in the model so the estimates represent the state by area
+  function renderBalance() {
+    const el = $("#balance"), b = S.doc.strata;
+    if (!b || !b.length) { el.hidden = true; return; }
+    const n = b.reduce((a, x) => a + x.sites, 0) || 1;
+    const top = Math.max(...b.map((x) => Math.max(x.area, x.sites / n)));
+    const bar = (v, cls) => `<span class="bbar ${cls}" style="width:${(100 * v / top).toFixed(1)}%"></span>`;
+    el.hidden = false;
+    el.innerHTML = `<h3>Sample balance this week</h3>
+      <p class="muted">Hotspots by the habitat stratum that fills most of their 500 m circle. Strata short of their share of
+        Rhode Island recruit hotspots with fewer checklists, and every site is weighted so each stratum counts by its area:
+        sites in over-sampled strata count for less, sites in under-sampled strata for more (at most 4× the average).</p>
+      <div class="table-wrap"><table><thead><tr><th>Stratum</th><th class="num">Share of RI</th><th class="num">Sites</th>
+        <th class="num">Share of sites</th><th class="bcol">RI area <span class="key area"></span> vs sites <span class="key site"></span></th>
+        <th class="num" title="Each of the stratum's sites counts this many times the average site">Weight</th></tr></thead><tbody>` +
+      b.map((x) => `<tr><td><span class="sw" style="background:${x.color}"></span>${esc(x.label)}</td>
+        <td class="num">${pct(x.area, x.area < 0.01 ? 1 : 0)}</td><td class="num">${x.sites}</td>
+        <td class="num">${pct(x.sites / n, 0)}</td>
+        <td class="bcol"><div class="bars">${bar(x.area, "area")}${bar(x.sites / n, "site")}</div></td>
+        <td class="num">${x.weight == null ? "–" : `${num(x.weight, 2)}×`}</td></tr>`).join("") +
+      "</tbody></table></div>";
   }
 
   // ------------------------------------------------------------------------------------------ habitat flux

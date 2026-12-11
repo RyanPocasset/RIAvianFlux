@@ -29,6 +29,8 @@ Produced by **PPLT AGIKS** (Pocasset Pokanoket Land Trust; Ryan Healey). Bird da
   that species' predicted site use on a ~1 km grid, with filled dots where it was detected. A guild maps the
   expected number of its species using a site, filters the species list to the guild, and opens a guild panel:
   its statewide species per site and change, species per site in each habitat, its trend and its members.
+- **Sample balance** (under the map): the week's sites in each habitat stratum against the stratum's share of
+  Rhode Island, and the weight each stratum's sites carry in the model.
 - **Species**: area used this week with its 90% interval, change from last week, sites detected, detection on a
   1-hour visit and days reported in RI. Click a species for its occupancy by habitat and its trend.
 - **Arrivals and departures**: first reports in RI in three weeks or more, and species on sites last week that went
@@ -116,8 +118,15 @@ Rebuild habitat layer**.
 
 ## Methods
 
-**Sites and visits.** A site is an eBird hotspot with at least 20 checklists all-time that had at least two
-eligible visits in the week. Up to four visits are used per site. A visit is a complete checklist, stationary or
+**Sites and visits.** A site is an eBird hotspot with at least two eligible visits in the week. Each hotspot
+belongs to the habitat stratum that fills most of its 500 m circle: the 8 groups of AGIKS classes (upland forest,
+wet forest and swamp, shrubland, grass and fields, developed, fresh marsh and water, salt marsh and shore, salt
+water). Hotspots crowd the coast, so selection is balanced by stratum. Each stratum's target is its share of Rhode
+Island's area times the week's candidate sites, and at least 3. Established hotspots (20 or more checklists
+all-time) qualify everywhere. In strata with fewer of them than their target, hotspots with 5 or more checklists
+qualify too, and the fetch spends its requests on the stratum furthest below its target first. `data/pool.json`
+counts each week's hotspots per stratum at the 20-, 10- and 5-checklist gateways, and the sites used. Up to four
+visits are used per site. A visit is a complete checklist, stationary or
 traveling, 5 minutes to 6 hours, at most 5 km and 10 observers. Shared copies of a group checklist count once.
 Subspecies groups and forms roll up to species, and spuhs, slashes, hybrids and domestics are dropped.
 (Johnston et al. 2021; Strimas-Mackey et al. 2023.)
@@ -129,9 +138,23 @@ strata: a site counts toward each habitat in proportion to how much of it surrou
 habitat is. The occupancy of habitat *k* is 1 − exp(−λₖₛ), the chance of use for a site made entirely of *k*.
 Detection on a visit of *t* hours is 1 − (1 − qₛ)^(t^γ), with γ fitted each week across species. Fitted by penalized
 maximum likelihood (EM, all species at once). Each habitat's rate is shrunk toward the species' statewide rate by
-a gamma prior worth a quarter of a site. Intervals are 90% site-bootstrap percentiles (200 resamples of whole
-sites), with the statewide rate the prior shrinks toward re-estimated in every resample. Holding it fixed made
-thinly sampled habitats look far more precise than they are.
+a gamma prior worth a quarter of a site.
+
+*Site weights.* Each site carries its stratum's share of Rhode Island's area divided by the stratum's share of the
+week's sites (rescaled to average 1, capped at 4; `pipeline/strata.py`). The weights enter the likelihood, the
+statewide rate the shrinkage pulls toward and the effort exponent, so each stratum counts by its area whatever the
+sample's mix. Strata with no sites this week drop out and the rest share their area.
+
+*Detection prior.* Every species' 1-hour detection *q* gets one beta prior, shared across species. It is centred
+on the mean *q* of the species whose detection the data pin down (detected on two or more visits at three or more
+sites), with a strength from how much their rates vary (method of moments), held to 2–30 visits' worth. Without it
+a species seen once at each of a few sites, such as a passing eagle or raven, gets *q* near zero, so the model
+explains every visit that missed it as a miss and puts it at nearly every site. With the prior it borrows
+detectability from the rest.
+
+Intervals are 90% site-bootstrap percentiles: 200 resamples of whole sites, drawn within strata, with the
+shrinkage target and the detection prior re-estimated in every resample. Holding the target fixed made thinly
+sampled habitats look far more precise than they are.
 
 **Statewide prediction and flux.** Rates predict use on the grid from each cell's habitat densities. The
 proportion of area occupied (PAO) is the area-weighted mean. Flux is the change from the previous week in PAO and
@@ -177,8 +200,13 @@ prior of a quarter site, 200 bootstrap replicates):
 
 ## Limits
 
-- Hotspots aren't a random sample of the state, so statewide numbers are model-based predictions, not design-based
-  estimates. Cells whose habitat mix is unlike any sampled site are faded on the map.
+- Hotspots aren't a random sample of the state. The weights make each habitat stratum count by its area, but
+  within a stratum hotspots still lean coastal and accessible, and a stratum with few hotspots rests on those few.
+  Statewide numbers are model-based predictions, not design-based estimates. Cells whose habitat mix is unlike any
+  sampled site are faded on the map.
+- The detection prior assumes a species is about as detectable as the week's well-detected species unless its own
+  repeat visits say otherwise. Secretive species that most visits miss (rails, bitterns, owls) have little of that
+  evidence, so their detection is pulled up and their area used pulled down: read their numbers as low.
 - During migration birds move through within a week, so ψ is site *use* during the week, not closed occupancy.
 - Habitat-specific occupancy levels are approximate (see Validation). Changes and statewide PAO are the reliable
   part. Read thinly sampled habitats with care.
@@ -223,15 +251,16 @@ World sparrows) are still in the species search and the full species list.
 | `pipeline/fetch.py` | eBird requests within the run's budget, into `.cache/ebird/` |
 | `pipeline/ebird.py` | The API client: pacing, retries, the request budget |
 | `pipeline/build_weeks.py` | Sites, the model fit, flux, arrivals and departures; writes `data/` |
-| `pipeline/model.py` | The habitat-density occupancy model and site bootstrap |
+| `pipeline/model.py` | The habitat-density occupancy model, its detection prior and the site bootstrap |
+| `pipeline/strata.py` | Hotspots' habitat strata, per-stratum targets, site weights and the sample-balance table |
 | `pipeline/habitat.py` | Habitat densities around points; the prediction grid |
 | `pipeline/build_habitat.py` | Builds the AGIKS habitat layer in `static/` |
 | `pipeline/guilds.py` | Resolves `static/guilds.json` against the eBird taxonomy |
 | `pipeline/build_site.py` | Assembles `_site/` |
 | `pipeline/common.py` | Settings: gateway, visit filters, radius, budget, habitat classes |
-| `data/` | Derived weekly results (committed by the workflow) |
+| `data/` | Derived weekly results and `pool.json`, the hotspot pool per stratum (committed by the workflow) |
 | `static/` | Habitat layer, legend, grid, county outlines, RIWAP status, guild definitions |
-| `tests/` | Offline end-to-end test with a fake eBird API; headless render check |
+| `tests/` | Offline end-to-end test with a fake eBird API (`test_pipeline.py`), model checks (`test_model.py`), the validation simulation (`validate_model.py`) and a headless render check |
 
 ### Running it locally
 
@@ -244,7 +273,8 @@ python pipeline/build_site.py
 python -m http.server 8000 --directory _site
 ```
 
-`python tests/test_pipeline.py` runs everything offline against synthetic data.
+`python tests/test_pipeline.py` runs everything offline against synthetic data, and `python tests/test_model.py`
+checks the weights and the detection prior.
 
 ## Data sources
 

@@ -68,6 +68,7 @@
     <div id="map-caption" class="caption" aria-live="polite"></div>
     <div id="map" role="region" aria-label="Map of Rhode Island habitat, sites and predicted site use"></div>
     <div id="map-legend" class="legend"></div>
+    <div id="balance" class="balance" hidden></div>
     <div id="guild-panel" class="panel guild" hidden></div>
   </section>
 
@@ -101,9 +102,14 @@
     <h2>How it works</h2>
     <details open>
       <summary>Sites and visits</summary>
-      <p>Each week the sites are <b>established eBird hotspots</b> (at least 20 checklists all-time) that had <b>at
-        least two eligible visits</b> that week. That activity gate keeps only places with real repeat coverage.
-        Personal locations are left out. Up to four visits per site are drawn at random, spread across days.
+      <p>Each week the sites are eBird hotspots with <b>at least two eligible visits</b> that week. Every hotspot
+        falls in a <b>habitat stratum</b>, the one that fills most of its 500 m circle: upland forest, wet forest and
+        swamp, shrubland, grass and fields, developed, fresh marsh and water, salt marsh and shore, or salt water.
+        Hotspots lean coastal, so the sample is balanced by stratum. <b>Established hotspots</b> (at least 20 checklists
+        all-time) qualify everywhere. In strata with fewer sites than their share of Rhode Island's area, hotspots
+        with at least 5 checklists qualify too, and visits are fetched for the most under-sampled stratum first. The
+        table under the map shows each week's balance. Personal locations are left out. Up to four visits per site are
+        drawn at random, spread across days.
         A visit is a complete checklist (all species reported), stationary or traveling, 5 minutes to 6 hours long,
         at most 5 km and 10 observers. Shared copies of a group checklist count once. These filters follow eBird's
         published best practices, with the distance tightened so a visit stays near its hotspot. A species' detections
@@ -126,8 +132,13 @@
         Detection on a visit of t hours is <code>1 − (1 − q)<sup>t<sup>γ</sup></sup></code>, with q the detection on a
         one-hour visit and γ fitted each week across all species. Repeat visits separate use from detection.
         Each habitat's rate is shrunk lightly toward the species' statewide rate, so thinly sampled habitats don't
-        swing on a site or two. Intervals are 90% site-bootstrap intervals: whole sites with their visits are
-        resampled 200 times.</p>
+        swing on a site or two. <b>Sites are weighted</b> so every habitat stratum counts by its share of Rhode
+        Island's area, whatever the sample's mix (weights capped at 4× the average). Each species' one-hour detection
+        q has a <b>prior shared across species</b>, centred on the week's well-detected species (detected twice or more
+        at three or more sites) and as strong as their spread allows, 2 to 30 visits' worth. A species seen only once
+        per site then borrows detectability from the rest instead of being spread across the state. Intervals are 90%
+        site-bootstrap intervals: whole sites with their visits are resampled 200 times within their strata, with the
+        shrinkage target and the detection prior re-estimated in every replicate.</p>
     </details>
     <details>
       <summary>Statewide map and flux</summary>
@@ -161,8 +172,14 @@
     <details>
       <summary>Read it with these limits</summary>
       <ul>
-        <li>Hotspots aren't a random sample of Rhode Island: they lean coastal, accessible and birdy. The statewide
-          numbers are model-based predictions from habitat, not design-based estimates.</li>
+        <li>Hotspots aren't a random sample of Rhode Island: they lean coastal, accessible and birdy. The weights make
+          each habitat stratum count by its area, but within a stratum the hotspots still lean coastal, and a stratum
+          with few hotspots rests on those few. The statewide numbers are model-based predictions from habitat, not
+          design-based estimates.</li>
+        <li>The shared detection prior assumes each species is about as detectable as the week's well-detected species
+          unless its own repeat visits say otherwise. Secretive species that most visits miss (rails, bitterns, owls)
+          have little of that evidence, so their detection is pulled up and their area used pulled down: read their
+          numbers as low.</li>
         <li>During migration birds move through within a week, so ψ is <i>use</i> of a site during the week, not
           closed-season occupancy.</li>
         <li>The habitat layer is C-CAP 2016. Land cover changed since then is not reflected.</li>

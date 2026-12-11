@@ -1,13 +1,19 @@
-"""Simulation check of the occupancy model on real Rhode Island habitat mixes (about 10 minutes).
+"""Simulation check of the occupancy model and of the site design, on real Rhode Island habitat mixes.
 
-Sites are 130 cells of the statewide grid, drawn with extra weight on coastal and wetland cells the way hotspots
-are. Each of 100 species uses 1-3 AGIKS classes heavily and the rest lightly; detection on a 1 h visit is 0.15-0.8;
-sites get 2-4 visits of varied length (true effort exponent 0.5). Between two weeks, 10 species arrive, 10 depart,
-10 take up a new class and 70 stay the same. Reports PAO accuracy and interval coverage, change-flag false
-positive rates of the shipped change flags (98% interval excludes zero; habitats also need 10 points), and
-detection of the known changes. Guilds (the page's guild picker sums area used over a group of species): null
-guilds of 3-15 unchanged species give the false-flag rate of a guild's change, guilds that gain or lose one or two
-species give its power, and the guild sum's level gets its interval coverage.
+Sites are grid cells placed like real hotspots: 70 per week in the mix of habitat strata the 8 published weeks
+had (40% salt water, 23% developed, 18% upland forest ...), leaning coastal within each stratum. The stratified
+design adds 12 recruited sites in the strata short of their area share, spread evenly within them. Species:
+  - 100 ordinary species using 1-3 AGIKS classes heavily (detection on a 1 h visit 0.15-0.8). Their use near salt
+    water differs from inland by a species factor (lognormal, sd 0.5), so habitat alone does not explain use and
+    where the sites sit matters, as with real birds. Between two weeks 10 arrive, 10 leave, 10 take up a new class.
+  - 10 secretive species: resident all week, detection 0.04-0.10 on a 1 h visit.
+  - 10 one-off transients: at a used site the bird is there on one day of the week, and a visit that day finds it
+    60% of the time, so the same site rarely detects it twice (eBird's Bald Eagles and ravens).
+Three designs fit the same data: current (the 70 sites, unweighted, no detection prior), stratified (82 sites,
+weights to habitat area, within-stratum bootstrap), and stratified with the shared detection prior. Reports area
+used (PAO) accuracy and 90% interval coverage by species group, forest species apart; false change flags (98%
+interval) for species that did not change; arrivals, departures and habitat shifts caught; habitat-level coverage;
+and, for the last design, guild change flags at 99%. Takes about 15 minutes per dataset on two cores.
 
     python tests/validate_model.py [datasets]
 """
@@ -22,38 +28,77 @@ import numpy as np
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "pipeline"))
 import model  # noqa: E402
+import strata as st  # noqa: E402
+
+# share of sites by dominant habitat stratum, mean of the 8 published weeks (2026-W42 to W49), in strata.KEYS order:
+# upland forest, wet forest, shrubland, grass and fields, developed, fresh marsh and water, salt marsh and shore,
+# salt water
+REAL_MIX = np.array([0.177, 0.018, 0.037, 0.078, 0.231, 0.040, 0.020, 0.399])
+N_BASE, N_RECRUIT = 70, 12
+FOREST = ("upland_decid", "conifer_mixed", "dry_outwash", "wetmesic_decid", "swamp_decid", "awc_swamp")
+DESIGNS = ("current", "stratified", "stratified+prior")
+REPS = int(os.environ.get("VALIDATE_REPS", 200))       # bootstrap replicates (fewer only for a quick smoke test)
 
 
 def main(n_sets=3):
     grid = json.loads((ROOT / "static" / "grid.json").read_text())
+    classes = grid["classes"]
     G = np.asarray(grid["dens"], float) / 100.0
     G /= np.maximum(G.sum(1, keepdims=True), 1e-9)
-    area = np.asarray(grid["area_km2"])
-    A = area / area.sum()
+    A = np.asarray(grid["area_km2"]) / np.sum(grid["area_km2"])
     K = G.shape[1]
+    salt = G[:, [classes.index(k) for k in ("water_salt", "salt_marsh", "shore")]].sum(1)
+    coast = salt >= 0.10
+    dom = st.dominant(G, classes)
+    forest_k = [classes.index(k) for k in FOREST]
+    targets = st.targets(N_BASE)
 
-    def pao(L):
-        return A @ (-np.expm1(-(G @ L)))
+    out = {dz: {} for dz in DESIGNS}
 
-    out = {k: [] for k in ("pao_err", "pao_cov", "pao_fp", "cls_fp", "lvl_cov",
-                           "g_fp98", "g_fp99", "g_cov", "g_err", "g_pow98", "g_pow99")}
-    arr_hits = dep_hits = shift_hit = shift_n = 0
+    def add(dz, key, vals):
+        out[dz].setdefault(key, []).extend(np.atleast_1d(vals).tolist())
+
     for rep in range(n_sets):
-        rng = np.random.default_rng(100 + rep)
-        coastal = G[:, [7, 12, 13, 14, 15, 16]].sum(1)
-        w = 0.3 + 3 * coastal
-        H = G[rng.choice(len(G), 130, replace=False, p=w / w.sum())]
-        S = 100
+        rng = np.random.default_rng(200 + rep)
+        # ---- sites: hotspot-like base sample, then recruits in short strata
+        n_u = np.floor(REAL_MIX * N_BASE).astype(int)
+        n_u[np.argmax(REAL_MIX)] += N_BASE - n_u.sum()
+        base = []
+        for u in range(st.NS):
+            cells = np.flatnonzero(dom == u)
+            p = 1 + 8 * salt[cells]
+            base += list(rng.choice(cells, min(n_u[u], len(cells)), replace=False, p=p / p.sum()))
+        counts = np.bincount(dom[base], minlength=st.NS)
+        short = sorted(st.short_of_target(counts, N_BASE))
+        deficit = np.array([max(0.0, targets[u] - counts[u]) for u in short])
+        alloc = np.floor(N_RECRUIT * deficit / deficit.sum()).astype(int)
+        alloc[np.argmax(deficit)] += N_RECRUIT - alloc.sum()
+        recruits = []
+        for u, n in zip(short, alloc):
+            cells = np.setdiff1d(np.flatnonzero(dom == u), base)
+            recruits += list(rng.choice(cells, min(n, len(cells)), replace=False))
+        cells = np.array(base + recruits)
+        H, coastal, n_all = G[cells], coast[cells], len(cells)
+        strat_all = dom[cells]
+
+        # ---- species
+        S_reg, S_sec, S_tr = 100, 10, 10
+        S = S_reg + S_sec + S_tr
         th = np.zeros((K, S))
         for s in range(S):
-            pref = rng.choice(K, rng.integers(1, 4), replace=False)
+            pref = rng.choice(K, rng.integers(1, 4 if s < S_reg else 3), replace=False)
             th[:, s] = rng.uniform(0, 0.08, K)
-            th[pref, s] = rng.uniform(0.3, 0.9, len(pref))
+            th[pref, s] = rng.uniform(0.3, 0.9, len(pref)) if s < S_reg else rng.uniform(0.3, 0.7, len(pref))
         lamA = -np.log1p(-th)
-        q = rng.uniform(0.15, 0.8, S)
+        cmult = np.exp(rng.normal(0, 0.5, S))                    # use near salt water relative to inland
+        q = np.r_[rng.uniform(0.15, 0.8, S_reg), rng.uniform(0.04, 0.10, S_sec), np.full(S_tr, np.nan)]
+        reg = np.arange(S_reg)
+        sec = np.arange(S_reg, S_reg + S_sec)
+        tra = np.arange(S_reg + S_sec, S)
+        is_forest = np.array([th[forest_k, s].max() >= 0.3 for s in range(S)])
         lamB = lamA.copy()
-        grp = rng.permutation(S)
-        arr, dep, shift, same = grp[:10], grp[10:20], grp[20:30], grp[30:]
+        grp = rng.permutation(reg)
+        arr, dep, shift, same_reg = grp[:10], grp[10:20], grp[20:30], grp[30:]
         lamA[:, arr] = 1e-6
         lamB[:, dep] = 1e-6
         shift_to = {}
@@ -62,85 +107,126 @@ def main(n_sets=3):
             lamB[k, s] = -np.log1p(-0.85)
             shift_to[s] = k
 
+        def eta(Hx, cx, lam):
+            e = Hx @ lam
+            return np.where(cx[:, None], e * cmult[None, :], e)
+
+        def true_pao(lam):
+            return A @ (-np.expm1(-eta(G, coast, lam)))
+
+        def true_theta(lam):        # class occupancy, near-salt and inland use averaged by the class's area
+            wk = (A[:, None] * G)
+            cbar = (wk[:, :, None] * np.where(coast[:, None, None], cmult[None, None, :], 1.0)).sum(0) / wk.sum(0)[:, None]
+            return -np.expm1(-lam * cbar)
+
         def simulate(lam, seed):
             r = np.random.default_rng(seed)
-            z = r.random((len(H), S)) < -np.expm1(-(H @ lam))
-            J = r.choice([2, 3, 4], len(H), p=[0.3, 0.3, 0.4])
-            site = np.repeat(np.arange(len(H)), J)
+            z = r.random((n_all, S)) < -np.expm1(-eta(H, coastal, lam))
+            J = r.choice([2, 3, 4], n_all, p=[0.3, 0.3, 0.4])
+            site = np.repeat(np.arange(n_all), J)
             hrs = np.clip(r.lognormal(0, 0.7, len(site)), 0.25, 4)
-            p = 1 - (1 - q[None]) ** (hrs[:, None] ** 0.5)
-            return model.Data(H, site, hrs, ((r.random(p.shape) < p) & z[site]).astype(np.uint8))
+            day = np.concatenate([r.choice(7, j, replace=False) for j in J])
+            p = 1 - (1 - np.nan_to_num(q)[None]) ** (hrs[:, None] ** 0.5)
+            Y = (r.random(p.shape) < p) & z[site]
+            bird_day = r.integers(0, 7, (n_all, len(tra)))
+            Y[:, tra] = (r.random((len(site), len(tra))) < 0.6) & (day[:, None] == bird_day[site]) & z[site][:, tra]
+            return site, hrs, Y.astype(np.uint8)
 
-        t = time.time()
-        fits = []
-        for lam, sd in ((lamA, 7 * rep + 1), (lamB, 7 * rep + 2)):
-            d = simulate(lam, sd)
-            P = model.fit_full(d, model.profile_gamma(d))
-            fits.append((P, model.bootstrap(d, P, reps=200, seed=sd)))
-        (PA, BA), (PB, BB) = fits
-        pa = np.stack([pao(x.astype(float)) for x in BA["lam"]])
-        pb = np.stack([pao(x.astype(float)) for x in BB["lam"]])
-        for P, pbx, lam in ((PA, pa, lamA), (PB, pb, lamB)):
-            tru, est = pao(lam), pao(P["Lam"])
-            m = tru > 0.01
-            lo, hi = np.percentile(pbx, [5, 95], 0)
-            out["pao_err"] += list((est - tru)[m])
-            out["pao_cov"] += list(((lo <= tru) & (tru <= hi))[m])
-        # the shipped flag rule: 98% interval excludes zero (habitats: and a change of at least 10 points)
-        dl, dh = np.percentile(pb - pa, [1, 99], 0)
-        out["pao_fp"] += list(((dl > 0) | (dh < 0))[same])
-        arr_hits += int((dl > 0)[arr].sum())
-        dep_hits += int((dh < 0)[dep].sum())
-        tl, thh = np.percentile(BB["theta"] - BA["theta"], [1, 99], 0)
-        dth = -np.expm1(-PB["Lam"]) + np.expm1(-PA["Lam"])
-        flag = ((tl > 0) | (thh < 0)) & (np.abs(dth) >= 0.10)
-        sup = H.sum(0) >= 5
-        out["cls_fp"] += list(flag[sup][:, same].ravel())
-        for s in shift:
-            k = shift_to[s]
-            if sup[k] and (-np.expm1(-lamB[k, s]) + np.expm1(-lamA[k, s])) > 0.15:
-                shift_n += 1
-                shift_hit += int(flag[k, s] and dth[k, s] > 0)
-        lo, hi = np.percentile(BA["theta"], [5, 95], 0)
-        tt = -np.expm1(-lamA)
-        out["lvl_cov"] += list(((lo <= tt) & (tt <= hi))[sup].ravel())
-        # guilds, with their own random draws so the numbers above stay as they were
-        gr = np.random.default_rng(500 + rep)
-        tru_a, est_a, dg = pao(lamA), pao(PA["Lam"]), pb - pa
-        for _ in range(60):
-            J = gr.choice(same, gr.integers(3, 16), replace=False)
-            d = dg[:, J].sum(1)
-            for lvl, q in (("98", (1, 99)), ("99", (0.5, 99.5))):
-                lo, hi = np.percentile(d, q)
-                out["g_fp" + lvl].append(bool((lo > 0) | (hi < 0)))
-            lo, hi = np.percentile(pa[:, J].sum(1), [5, 95])
-            out["g_cov"].append(bool(lo <= tru_a[J].sum() <= hi))
-            out["g_err"].append(float(est_a[J].sum() - tru_a[J].sum()))
-        for movers, sign in ((arr, 1), (dep, -1)):
-            for _ in range(20):
-                J = np.r_[gr.choice(movers, gr.integers(1, 3), replace=False),
-                          gr.choice(same, gr.integers(3, 12), replace=False)]
-                for lvl, q in (("98", (1, 99)), ("99", (0.5, 99.5))):
-                    lo, hi = np.percentile(dg[:, J].sum(1), q)
-                    out["g_pow" + lvl].append(bool(lo > 0) if sign > 0 else bool(hi < 0))
-        print(f"dataset {rep + 1}: {time.time() - t:.0f} s", flush=True)
-    print(f"PAO bias {np.mean(out['pao_err']):+.4f}, RMSE {np.sqrt(np.mean(np.square(out['pao_err']))):.4f}, "
-          f"90% interval coverage {np.mean(out['pao_cov']):.2f}")
-    print(f"PAO change flagged for unchanged species: {np.mean(out['pao_fp']):.3f} (nominal 0.10)")
-    print(f"arrivals flagged {arr_hits}/{10 * n_sets}, departures flagged {dep_hits}/{10 * n_sets}")
-    print(f"class change flagged for unchanged species, classes with 5+ site-equivalents: {np.mean(out['cls_fp']):.3f}")
-    print(f"class shifts detected: {shift_hit}/{shift_n}; class-level 90% interval coverage {np.mean(out['lvl_cov']):.2f}")
-    print(f"guild sum of area used: bias {np.mean(out['g_err']):+.4f} species, 90% interval coverage "
-          f"{np.mean(out['g_cov']):.2f} ({len(out['g_cov'])} guilds)")
-    print(f"guild change flagged for unchanged guilds: {np.mean(out['g_fp98']):.3f} at 98%, "
-          f"{np.mean(out['g_fp99']):.3f} at 99% (nominal 0.02, 0.01)")
-    print(f"guilds gaining or losing 1-2 species flagged: {np.mean(out['g_pow98']):.2f} at 98%, "
-          f"{np.mean(out['g_pow99']):.2f} at 99% ({len(out['g_pow98'])} guilds)")
+        sims = [simulate(lam, 11 * rep + i) for i, lam in enumerate((lamA, lamB))]
+        truth = {"A": (true_pao(lamA), true_theta(lamA)), "B": (true_pao(lamB), true_theta(lamB))}
+
+        def pao_of(L):
+            return A @ (-np.expm1(-(G @ L)))
+
+        for dz in DESIGNS:
+            t = time.time()
+            n = N_BASE if dz == "current" else n_all
+            strata = None if dz == "current" else strat_all[:n]
+            weights = None if dz == "current" else st.site_weights(strat_all[:n])
+            fits = []
+            for i, (site, hrs, Y) in enumerate(sims):
+                keep = site < n
+                d = model.Data(H[:n], site[keep], hrs[keep], Y[keep])
+                P = model.fit_full(d, model.profile_gamma(d, m=weights), m=weights, detection_prior=dz.endswith("prior"))
+                B = model.bootstrap(d, P, reps=REPS, seed=1000 * rep + i, strata=strata, weights=weights)
+                fits.append((P, B, np.stack([pao_of(x.astype(float)) for x in B["lam"]])))
+            (PA, BA, pa), (PB, BB, pb) = fits
+            for P, pbx, wk in ((PA, pa, "A"), (PB, pb, "B")):
+                tru, est = truth[wk][0], pao_of(P["Lam"])
+                lo, hi = np.percentile(pbx, [5, 95], 0)
+                cov = (lo <= tru) & (tru <= hi)
+                ok = tru > 0.01
+                for name, grp_idx in (("reg", reg), ("sec", sec), ("tra", tra)):
+                    g = grp_idx[ok[grp_idx]]
+                    add(dz, f"err_{name}", est[g] - tru[g])
+                    add(dz, f"cov_{name}", cov[g])
+                g = reg[ok[reg] & is_forest[reg]]
+                add(dz, "err_forest", est[g] - tru[g])
+                add(dz, "cov_forest", cov[g])
+            dl, dh = np.percentile(pb - pa, [1, 99], 0)
+            flag = (dl > 0) | (dh < 0)
+            add(dz, "fp_reg", flag[same_reg])
+            add(dz, "fp_sec", flag[sec])
+            add(dz, "fp_tra", flag[tra])
+            add(dz, "arr_hit", (dl > 0)[arr])
+            add(dz, "dep_hit", (dh < 0)[dep])
+            tl, thh = np.percentile(BB["theta"] - BA["theta"], [1, 99], 0)
+            dth = -np.expm1(-PB["Lam"]) + np.expm1(-PA["Lam"])
+            cflag = ((tl > 0) | (thh < 0)) & (np.abs(dth) >= 0.10)
+            sup = H[:n].sum(0) >= 5
+            add(dz, "cls_fp", cflag[sup][:, same_reg].ravel())
+            for s in shift:
+                k = shift_to[s]
+                if sup[k] and (-np.expm1(-lamB[k, s]) + np.expm1(-lamA[k, s])) > 0.15:
+                    add(dz, "shift_hit", bool(cflag[k, s] and dth[k, s] > 0))
+            lo, hi = np.percentile(BA["theta"], [5, 95], 0)
+            tt = truth["A"][1]
+            add(dz, "lvl_cov", ((lo <= tt) & (tt <= hi))[sup][:, reg].ravel())
+            if dz == "stratified+prior":
+                gr = np.random.default_rng(500 + rep)
+                dg = pb - pa
+                for _ in range(60):
+                    J = gr.choice(same_reg, gr.integers(3, 16), replace=False)
+                    lo, hi = np.percentile(dg[:, J].sum(1), (0.5, 99.5))
+                    add(dz, "g_fp99", bool(lo > 0 or hi < 0))
+            qp = PA.get("qprior")
+            print(f"dataset {rep + 1}, {dz}: {n} sites, {time.time() - t:.0f} s"
+                  + (f", detection prior mean {qp[0]:.2f} strength {qp[1]:.1f}" if qp else ""), flush=True)
+
+    def m(dz, k):
+        v = out[dz].get(k, [])
+        return float(np.mean(v)) if len(v) else float("nan")
+
+    def rmse(dz, k):
+        return float(np.sqrt(np.mean(np.square(out[dz][k]))))
+
+    print(f"\n{'':38s}" + "".join(f"{dz:>18s}" for dz in DESIGNS))
+    rows = [("area used, ordinary: bias", lambda dz: f"{m(dz, 'err_reg'):+.4f}"),
+            ("area used, ordinary: RMSE", lambda dz: f"{rmse(dz, 'err_reg'):.4f}"),
+            ("area used, ordinary: 90% coverage", lambda dz: f"{m(dz, 'cov_reg'):.2f}"),
+            ("area used, forest species: bias", lambda dz: f"{m(dz, 'err_forest'):+.4f}"),
+            ("area used, forest species: RMSE", lambda dz: f"{rmse(dz, 'err_forest'):.4f}"),
+            ("area used, forest species: coverage", lambda dz: f"{m(dz, 'cov_forest'):.2f}"),
+            ("area used, secretive: bias", lambda dz: f"{m(dz, 'err_sec'):+.4f}"),
+            ("area used, secretive: coverage", lambda dz: f"{m(dz, 'cov_sec'):.2f}"),
+            ("area used, one-off transients: bias", lambda dz: f"{m(dz, 'err_tra'):+.4f}"),
+            ("area used, one-off transients: RMSE", lambda dz: f"{rmse(dz, 'err_tra'):.4f}"),
+            ("area used, transients: coverage", lambda dz: f"{m(dz, 'cov_tra'):.2f}"),
+            ("false change flags, ordinary", lambda dz: f"{m(dz, 'fp_reg'):.3f}"),
+            ("false change flags, secretive", lambda dz: f"{m(dz, 'fp_sec'):.3f}"),
+            ("false change flags, transients", lambda dz: f"{m(dz, 'fp_tra'):.3f}"),
+            ("arrivals caught", lambda dz: f"{m(dz, 'arr_hit'):.2f}"),
+            ("departures caught", lambda dz: f"{m(dz, 'dep_hit'):.2f}"),
+            ("habitat false flags (5+ sites)", lambda dz: f"{m(dz, 'cls_fp'):.3f}"),
+            ("habitat shifts caught", lambda dz: f"{m(dz, 'shift_hit'):.2f}"),
+            ("habitat-level 90% coverage", lambda dz: f"{m(dz, 'lvl_cov'):.2f}")]
+    for label, f in rows:
+        print(f"{label:38s}" + "".join(f"{f(dz):>18s}" for dz in DESIGNS))
+    print(f"guild change flags for unchanged guilds at 99% (stratified+prior): {m('stratified+prior', 'g_fp99'):.3f}")
     keep = os.environ.get("VALIDATE_OUT")              # optional: every unit's value, for follow-up questions
     if keep:
         try:
-            np.savez_compressed(keep, **{k: np.asarray(v) for k, v in out.items()},
-                                counts=np.array([arr_hits, dep_hits, shift_hit, shift_n, 10 * n_sets]))
+            np.savez_compressed(keep, **{f"{dz}__{k}": np.asarray(v, float) for dz in DESIGNS for k, v in out[dz].items()})
         except OSError as e:
             print(f"could not save {keep}: {e}")
 

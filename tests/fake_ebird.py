@@ -72,7 +72,11 @@ class FakeEbird:
         rng = np.random.default_rng(seed)
         grid = json.loads((ROOT / "static" / "grid.json").read_text())
         dens = np.asarray(grid["dens"], float) / 100
-        idx = rng.choice(len(dens), n_hotspots, replace=False)
+        # hotspots lean coastal, as real ones do: a cell's chance rises with the salt water, marsh and shore in
+        # its 500 m circle, so the stratified sampling and the area weights have something to correct
+        salt = dens[:, [grid["classes"].index(k) for k in ("water_salt", "salt_marsh", "shore")]].sum(1)
+        pr = (1 + 12 * salt) / (1 + 12 * salt).sum()
+        idx = rng.choice(len(dens), n_hotspots, replace=False, p=pr)
         x = grid["x0"] + (np.asarray(grid["col"])[idx] + 0.5) * grid["cell"]
         y = grid["y1"] - (np.asarray(grid["row"])[idx] + 0.5) * grid["cell"]
         lon = np.degrees(x / 6378137.0)

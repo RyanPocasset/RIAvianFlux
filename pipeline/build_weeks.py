@@ -16,10 +16,11 @@ import numpy as np
 
 import habitat
 import model
+import strata as st
 from common import (BOOT_REPS, CACHE, DATA, MAX_FETCH_PER_SITE, MAX_VISITS, MIN_VISITS, MODEL_UNITS, SEED, SITE_RADIUS_M,
                     STATIC, log, model_units, prev_week, read_json, rnd, target_weeks, today_local, week_bounds,
                     week_days, week_is_final, write_json)
-from fetch import EB, candidates_for_week, eligible, load_feed, load_species, load_visits
+from fetch import EB, candidates_for_week, eligible, load_feed, load_species, load_visits, pool_counts
 from guilds import load_guilds
 
 MIN_SITES = 15            # fewer usable sites than this and the week is reported as too thin to model
@@ -32,7 +33,7 @@ MIN_CLASS_CHANGE = 0.10   # ...and, for a habitat's occupancy, when it moved at 
 # 12% for 90% intervals, with the same real arrivals, departures and habitat shifts caught)
 GUILD_CHANGE_CI = (0.5, 99.5)  # a guild's change in summed area used is credible when this 99% interval excludes zero
 # (simulation: 1.7% of unchanged guilds flagged, 3.9% at 98%; guilds gaining or losing 1-2 species flagged 15%, 19%)
-MODEL_VERSION = "occ-mix-1"
+MODEL_VERSION = "occ-mix-2"      # 2: habitat-stratified sample, area weights, shared detection prior
 UNITS, UNIT_M = model_units()          # habitat units the model is fitted on, (K, U) class -> unit
 
 
@@ -53,9 +54,9 @@ def load_taxonomy():
 
 
 # ------------------------------------------------------------------------------------------ data assembly
-def week_sites(week, hotspots, roll):
+def week_sites(week, hotspots, roll, strata=None):
     """Usable sites: [(loc, [visit records])] with >= MIN_VISITS eligible visits (groups once, at most 4)."""
-    cands = candidates_for_week(week, hotspots)
+    cands = candidates_for_week(week, hotspots, strata)
     fetched = load_visits(week)["fetched"]
     sites, done = [], 0
     for loc, seq in cands.items():
@@ -134,6 +135,8 @@ def week_universe(sites, info):
 def fit_key(week, sites, codes, grid_sig):
     """Changes when anything the week's fit depends on changes: visits, species, settings, habitat layer."""
     blob = json.dumps({"model": MODEL_VERSION, "units": MODEL_UNITS, "prior": model.PRIOR_SITES, "boot": BOOT_REPS,
+                       "design": [st.WEIGHT_CAP, st.MIN_PER_STRATUM, st.RELAXED_ALL_TIME, model.MIN_REPEAT_SITES,
+                                  list(model.KAPPA_RANGE), [round(float(a), 6) for a in st.area_shares()]],
                        "radius": SITE_RADIUS_M, "grid": grid_sig, "week": week, "codes": codes,
                        "sites": [[loc, [[r["sub"], r["hrs"], sorted(r["sp"])] for r in recs]] for loc, recs in sites]},
                       sort_keys=True)
@@ -146,10 +149,10 @@ def fit_week(week, sites, hotspots, info, grid_G, grid_area, grid_sig):
     lat = [hotspots[loc]["lat"] for loc in locs]
     lng = [hotspots[loc]["lng"] for loc in locs]
     H, cov = habitat.densities_lonlat(lng, lat, SITE_RADIUS_M)
-    H = H @ UNIT_M                                                             # densities per habitat unit
     keep = cov >= MIN_COVERAGE
     sites = [s for s, k in zip(sites, keep) if k]
-    H = H[keep]
+    stratum = st.dominant(H[keep])                                             # habitat stratum of each site
+    H = H[keep] @ UNIT_M                                                       # densities per habitat unit
     if len(sites) < MIN_SITES:
         return None
     codes = week_universe(sites, info)
@@ -175,9 +178,11 @@ def fit_week(week, sites, hotspots, info, grid_G, grid_area, grid_sig):
             hours.append(r["hrs"])
             rows.append(y)
     d = model.Data(H, site_of, hours, np.array(rows))
-    gamma = model.profile_gamma(d)
-    point = model.fit_full(d, gamma)
-    boot = model.bootstrap(d, point, reps=BOOT_REPS, seed=int(hashlib.sha1(f"{SEED}{week}".encode()).hexdigest()[:8], 16))
+    weights = st.site_weights(stratum)              # each stratum counts by its share of Rhode Island's area
+    gamma = model.profile_gamma(d, m=weights)
+    point = model.fit_full(d, gamma, m=weights)
+    boot = model.bootstrap(d, point, reps=BOOT_REPS, seed=int(hashlib.sha1(f"{SEED}{week}".encode()).hexdigest()[:8], 16),
+                           strata=stratum, weights=weights)
     A = grid_area / grid_area.sum()
     pao = A @ model.predict_psi(grid_G, point["Lam"])                            # statewide proportion of area
     pao_b = np.stack([A @ model.predict_psi(grid_G, boot["lam"][b].astype(float)) for b in range(len(boot["lam"]))])
@@ -186,7 +191,9 @@ def fit_week(week, sites, hotspots, info, grid_G, grid_area, grid_sig):
     f = {"key": np.array(key), "codes": np.array(codes), "locs": np.array([s[0] for s in sites]),
          "H": H, "site": d.site, "hours": d.hours, "D": d.D.astype(np.int16), "Lam": point["Lam"], "r": point["r"],
          "q": point["q"], "gamma": np.array(gamma), "lam_bar": point["lam_bar"], "boot_lam": boot["lam"],
-         "boot_q": boot["q"], "pao": pao, "pao_b": pao_b.astype(np.float32), "support": support.astype(np.float32)}
+         "boot_q": boot["q"], "pao": pao, "pao_b": pao_b.astype(np.float32), "support": support.astype(np.float32),
+         "stratum": stratum, "weights": weights,
+         "qprior": np.array(point["qprior"] if point["qprior"] else [np.nan, np.nan])}
     FIT_DIR.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, **f)
     f["codes"], f["locs"], f["gamma"], f["sites"] = codes, [s[0] for s in sites], float(gamma), sites
@@ -214,7 +221,8 @@ def aligned(f, universe):
             "theta_b": -np.expm1(-blam), "r": take(f["r"], (S,), np.nan), "q": take(f["q"], (S,), np.nan),
             "q_b": take(f["boot_q"].astype(float), (B, S), np.nan), "gamma": f["gamma"],
             "pao": take(f["pao"], (S,)), "pao_b": take(f["pao_b"].astype(float), (B, S)),
-            "support": f["support"], "sites": f["sites"], "n": f["H"].shape[0], "V": len(f["site"])}
+            "support": f["support"], "sites": f["sites"], "n": f["H"].shape[0], "V": len(f["site"]),
+            "stratum": f["stratum"], "weights": f["weights"], "qprior": f["qprior"]}
 
 
 def guild_doc(guilds, universe, fit, prev):
@@ -264,6 +272,7 @@ def build():
             write_json(DATA / "index.json", {"built": None, "weeks": [], "model": MODEL_VERSION}, compact=False)
         return
     hotspots = (read_json(EB / "hotspots.json") or {}).get("hotspots", {})
+    strata = st.hotspot_strata(hotspots)
     guilds = load_guilds(info)
     grid = read_json(STATIC / "grid.json")
     G = np.asarray(grid["dens"], float) / 100.0
@@ -276,7 +285,7 @@ def build():
     for w in [prev_week(weeks[0])] + weeks:
         if not (EB / "visits" / f"{w}.json").exists():
             continue
-        sites, n_cand, n_done = week_sites(w, hotspots, roll)
+        sites, n_cand, n_done = week_sites(w, hotspots, roll, strata)
         for _, recs in sites:                          # species level: subspecies groups and forms roll up
             for r in recs:
                 r["sp"] = {roll[c]: n for c, n in r["sp"].items() if c in roll}
@@ -306,6 +315,19 @@ def build():
              "model": MODEL_VERSION}
     write_json(DATA / "index.json", index, compact=False)
     write_trends(index)
+    # the hotspot pool: per week and habitat stratum, hotspots with enough checklists at each all-time gateway,
+    # and the sites the model used (counts only)
+    pool = {"strata": st.KEYS, "area_share": [round(float(a), 4) for a in st.area_shares()],
+            "gateways": "hotspots with 2+ checklists that week, by all-time checklists (20, 10, 5)", "weeks": {}}
+    for w in weeks:
+        if w in week_data:
+            pool["weeks"][w] = pool_counts(w, hotspots, strata)
+            used = [0] * st.NS
+            if fits.get(w):
+                for u in fits[w]["stratum"]:
+                    used[int(u)] += 1
+            pool["weeks"][w]["used"] = used
+    write_json(DATA / "pool.json", pool, compact=False)
 
 
 def write_trends(index):
@@ -383,7 +405,12 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=())
     doc["model"] = {"version": MODEL_VERSION, "units": MODEL_UNITS, "gamma": fit["gamma"], "prior_sites": model.PRIOR_SITES,
                     "boot": int(theta_b.shape[0]), "radius_m": SITE_RADIUS_M, "max_visits": MAX_VISITS,
                     "change_interval": 0.98, "min_class_change": MIN_CLASS_CHANGE,
-                    "guild_change_interval": round((GUILD_CHANGE_CI[1] - GUILD_CHANGE_CI[0]) / 100, 3)}
+                    "guild_change_interval": round((GUILD_CHANGE_CI[1] - GUILD_CHANGE_CI[0]) / 100, 3),
+                    "design": "habitat-stratified, area-weighted", "weight_cap": st.WEIGHT_CAP}
+    qp = np.asarray(fit["qprior"], float)
+    if np.isfinite(qp).all():          # the shared detection prior: mean 1 h detection and strength in visits
+        doc["model"]["detection_prior"] = {"mean": round(float(qp[0]), 3), "visits": round(float(qp[1]), 1)}
+    doc["strata"] = st.balance(fit["stratum"], fit["weights"])
 
     # flux against the previous week (paired independent bootstraps)
     has_prev = prev is not None

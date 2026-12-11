@@ -65,15 +65,34 @@ def main():
             r = g["richness"]
             assert r[1] <= r[0] + 1e-6 <= r[2] + 2e-6, (k, r)
             assert abs(r[0] - sum(S["pao"][j][0] for j in g["members"])) < 0.01, (k, "richness = summed area used")
-            assert len(g["by_class"]) == nK and all(b[1] <= b[0] + 0.011 <= b[2] + 0.021 for b in g["by_class"]), k
+            # sums of thinly sampled, bounded habitat occupancies have skewed bootstraps, so a point estimate can sit
+            # just outside its percentile interval; check the bounds instead
+            n_mem = len(g["members"])
+            assert len(g["by_class"]) == nK and all(0 <= b[1] <= b[2] + 1e-9 <= n_mem + 1e-6 and 0 <= b[0] <= n_mem + 1e-6
+                                                    for b in g["by_class"]), (k, g["by_class"])
             if "d_pao" in S:
                 assert len(g["d_richness"]) == 4 and g["d_richness"][3] in (-1, 0, 1), (k, g["d_richness"])
                 assert len(g["prev_by_class"]) == nK
         assert all(0 <= p[0] <= 1 and p[1] <= p[0] + 1e-9 <= p[2] + 2e-9 for p in S["pao"]), "PAO inside its CI"
         assert doc["effort"]["sites"] >= 15
         assert all(v[4] >= 2 for v in doc["sites"]), "every site has 2+ visits"
-        low = {h["locId"] for h in fake.hotspots if h["numChecklistsAllTime"] < 20}
-        assert not low & {v[0] for v in doc["sites"]}, "activity gateway: established hotspots only"
+        allt = {h["locId"]: h["numChecklistsAllTime"] for h in fake.hotspots}
+        used = {v[0] for v in doc["sites"]}
+        assert all(allt[x] >= 5 for x in used), "activity gateway: no hotspot under 5 all-time checklists"
+        # sample balance: weights are mean 1 and capped, and strata short of their area share recruit hotspots
+        # with 5-19 all-time checklists while the over-sampled coast does not
+        bal = {b["key"]: b for b in doc["strata"]}
+        n = sum(b["sites"] for b in bal.values())
+        assert n == doc["effort"]["sites"], (n, doc["effort"]["sites"])
+        wmean = sum(b["sites"] * (b["weight"] or 0) for b in bal.values()) / n
+        assert abs(wmean - 1) < 0.02 and max(b["weight"] or 0 for b in bal.values()) <= 4.0 + 1e-6, bal
+        assert bal["water_salt"]["sites"] / n > bal["water_salt"]["area"] and bal["water_salt"]["weight"] < 1, bal
+        relaxed = [x for x in used if allt[x] < 20]
+        assert all(doc["sites"][[v[0] for v in doc["sites"]].index(x)][5] is not None for x in relaxed)
+        qp = doc["model"].get("detection_prior")
+        assert qp and 0.05 < qp["mean"] < 0.95 and 2 <= qp["visits"] <= 30, qp
+        print("   strata (area, sites, weight): " + ", ".join(f"{k} {b['area']:.2f}/{b['sites']}/{b['weight']}"
+              for k, b in bal.items()) + f"; {len(relaxed)} sites via the relaxed gateway; detection prior {qp}")
         print(f"{e['week']} {doc['status']}: {doc['effort']['sites']} sites, {doc['effort']['visits']} visits, "
               f"{nS} species, gamma {doc['model']['gamma']}, coverage {doc['effort']['coverage']}, "
               f"arrivals {len(doc['arrivals'])}, departures {len(doc.get('departures', []))}, "
@@ -86,6 +105,10 @@ def main():
     after = {p.name: strip(json.loads(p.read_text())) for p in (TMP / "data" / "weeks").glob("*.json")}
     assert before == after, "cached rebuild changed the results"
     print("cached rebuild reproduces every week")
+    pool = json.loads((TMP / "data" / "pool.json").read_text())
+    assert pool["strata"] and all(len(v["20"]) == len(pool["strata"]) and all(a <= b <= c for a, b, c in
+                                  zip(v["20"], v["10"], v["5"])) for v in pool["weeks"].values()), pool
+    print(f"pool: {pool['weeks']}")
     print(f"ok ({calls_full} requests in total); output in {TMP}")
 
 
