@@ -265,8 +265,10 @@ so every design sees the same hotspots, species and visits.
 
 - Sites aren't a random sample of the state. The weights make each habitat stratum count by its area, but within
   a stratum sites still lean coastal and accessible, and a stratum with few sites rests on those few. Among
-  hotspots, inland forest was the thin one (14–22% of sites against 59% of the state); personal locations and
-  single visits fill it out.
+  hotspots, inland forest was the thin one (14–22% of sites against 59% of the state, weights 2.8–4). With
+  personal locations and single visits it holds 31–48% of 98–130 sites a week (2026-W42 to W49), weights 1.2–1.9.
+  Whether a stratum is short is decided from established hotspots before any of this, so a stratum can overshoot
+  (developed reached 35% of sites in W49 against 20% of the state); the weights then count it down.
 - Personal locations are often yards with feeders, so inland sites lean toward feeder birds (chickadees, titmice,
   woodpeckers, jays) and toward clearings and edges rather than forest interior.
 - A single-visit site says where a species was or wasn't seen but nothing about how often it is missed: those sites
