@@ -290,8 +290,9 @@
     el.hidden = false;
     el.innerHTML = `<h3>Sample balance this week</h3>
       <p class="muted">Hotspots by the habitat stratum that fills most of their 500 m circle. Strata short of their share of
-        Rhode Island recruit hotspots with fewer checklists, and every site is weighted so each stratum counts by its area:
-        sites in over-sampled strata count for less, sites in under-sampled strata for more (at most 4× the average).</p>
+        Rhode Island recruit hotspots with fewer checklists. In estimating where birds are, every site is weighted so each
+        stratum counts by its area: sites in over-sampled strata count for less, sites in under-sampled strata for more
+        (at most 4× the average). How detectable each species is comes from all sites equally.</p>
       <div class="table-wrap"><table><thead><tr><th>Stratum</th><th class="num">Share of RI</th><th class="num">Sites</th>
         <th class="num">Share of sites</th><th class="bcol">RI area <span class="key area"></span> vs sites <span class="key site"></span></th>
         <th class="num" title="Each of the stratum's sites counts this many times the average site">Weight</th></tr></thead><tbody>` +

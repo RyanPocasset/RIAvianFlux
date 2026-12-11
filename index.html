@@ -107,7 +107,8 @@
         swamp, shrubland, grass and fields, developed, fresh marsh and water, salt marsh and shore, or salt water.
         Hotspots lean coastal, so the sample is balanced by stratum. <b>Established hotspots</b> (at least 20 checklists
         all-time) qualify everywhere. In strata with fewer sites than their share of Rhode Island's area, hotspots
-        with at least 5 checklists qualify too, and visits are fetched for the most under-sampled stratum first. The
+        with at least 5 checklists qualify too, and visits are fetched for the most under-sampled stratum first. In
+        practice that adds 0–2 upland-forest hotspots a week: eBird hotspots are thin inland. The
         table under the map shows each week's balance. Personal locations are left out. Up to four visits per site are
         drawn at random, spread across days.
         A visit is a complete checklist (all species reported), stationary or traveling, 5 minutes to 6 hours long,
@@ -169,7 +170,7 @@
         the sum of their predicted site use. Its statewide figure sums their areas used, and its habitat figures sum
         their habitat occupancies, with site-bootstrap intervals, which in simulation covered the truth 88% of the time
         for 90% intervals. A guild's change from last week is marked credible when its <b>99% interval</b> excludes zero.
-        In simulation that flagged 1.7% of unchanged guilds (3.9% with the 98% interval used for single species), but
+        In simulation that flagged about 2% of unchanged guilds (about 4% with the 98% interval used for single species), but
         only 15% of guilds that gained or lost one or two of their species: the mark picks out guild-wide shifts, and
         single species' moves show in the species list. Changes in a guild's habitat figures carry no mark.</p>
     </details>
@@ -178,8 +179,11 @@
       <ul>
         <li>Hotspots aren't a random sample of Rhode Island: they lean coastal, accessible and birdy. The weights make
           each habitat stratum count by its area, but within a stratum the hotspots still lean coastal, and a stratum
-          with few hotspots rests on those few. The statewide numbers are model-based predictions from habitat, not
-          design-based estimates.</li>
+          with few hotspots rests on those few. Inland forest is the thin one: it holds 14–22% of sites against 59% of
+          the state, so its sites carry weights of 2.8–4. The statewide numbers are model-based predictions from
+          habitat, not design-based estimates.</li>
+        <li>Intervals run narrow. In simulation, 90% intervals for a species' area used covered the truth 76–80% of the
+          time, because birds' use of the coast and inland differs in ways habitat alone can't see.</li>
         <li>The shared detection prior assumes each species is about as detectable as the week's well-detected species
           unless its own repeat visits say otherwise. Secretive species that most visits miss (rails, bitterns, owls)
           have little of that evidence, so their detection is pulled up and their area used pulled down: read their
@@ -189,7 +193,7 @@
         <li>The habitat layer is C-CAP 2016. Land cover changed since then is not reflected.</li>
         <li>eBird withholds sensitive species from its API, so they never appear here.</li>
         <li>A habitat's occupancy <i>level</i> is less certain than its intervals suggest: in simulation, 90% intervals
-          covered the truth only about half the time for habitats with good sampling. Week-to-week <i>changes</i>,
+          covered the truth less than half the time (40–46%) for habitats with good sampling. Week-to-week <i>changes</i>,
           statewide area used and the map held up. Read levels for thinly sampled habitats with care.</li>
         <li>The newest week is <b>provisional</b> until its late checklists are in, about 10 days after it ends.</li>
       </ul>

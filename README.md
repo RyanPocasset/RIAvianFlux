@@ -185,25 +185,59 @@ Habitat-level guild changes carry no credibility mark, since habitat levels are 
 
 ### Validation
 
-`tests/validate_model.py` simulates the whole design on real Rhode Island habitat mixes: 130 grid cells drawn
-with extra weight on coastal and wetland cells the way hotspots are, 100 species each tied to 1–3 AGIKS classes,
-detection 0.15–0.8 on a 1-hour visit, 2–4 visits per site, a true effort exponent of 0.5, and a second week in which
-10 species arrive, 10 depart, 10 take up a new habitat and 70 stay put. With the shipped settings (17 classes,
-prior of a quarter site, 200 bootstrap replicates):
+`tests/validate_model.py` simulates the design on real Rhode Island habitat mixes. Each week has 70 sites placed
+like real hotspots: in the mix of habitat strata the eight real weeks had (40% salt water, 23% developed, 18%
+upland forest and so on), leaning coastal within each stratum. The stratified designs add 12 recruits in the strata
+short of their area share, 82 sites in all. The species:
 
-- **Statewide area used (PAO):** bias −0.001, RMSE 0.048, 90% intervals covered the truth 85% of the time (three
-  simulated datasets). The effort exponent came back at 0.4–0.6.
-- **Change flags** (three datasets): 5.2% of unchanged species were flagged for a PAO change and 1.8% of unchanged
-  habitat occupancies, while 26 of 30 arrivals, 29 of 30 departures and 8 of 11 habitat shifts were caught. In an
-  earlier two-dataset run, plain 90% intervals flagged 14% and 12%, with no gain in what they caught.
-- **Guilds** (three datasets; 180 guilds of 3–15 unchanged species, 120 that gained or lost one or two species):
-  the summed area used had a bias of +0.0135 species and its 90% intervals covered the truth 88% of the time. A 99%
-  interval flagged 1.7% of unchanged guilds (a 98% interval, 3.9%) and 15% of guilds that gained or lost one or two
-  species (98%: 19%). So the guild mark picks out guild-wide shifts; one or two species moving inside a guild of
+- 100 ordinary species tied to 1–3 AGIKS classes, with 1-hour detection 0.15–0.8. Each one's use near salt water
+  differs from its use inland by a species factor, so habitat alone doesn't explain use and where sites sit matters,
+  as with real birds.
+- 10 secretive species, with 1-hour detection 0.04–0.10.
+- 10 one-off transients: at a used site the bird is there on one day of the week, and a visit that day finds it 60%
+  of the time.
+
+Between the two weeks, 10 ordinary species arrive, 10 leave and 10 take up a new class. The run used three datasets
+and 200 bootstrap replicates, with four designs fitted to the same data:
+
+| | Current | Stratified, all weighted | + detection prior, weighted detection | **Shipped**: + prior, unweighted detection |
+|---|---|---|---|---|
+| Area used, ordinary species: RMSE | 0.076 | 0.071 | 0.056 | **0.056** |
+| … bias | −0.002 | +0.002 | −0.009 | **−0.010** |
+| … 90% interval coverage | 0.80 | 0.79 | 0.77 | **0.76** |
+| Area used, forest species: RMSE | 0.087 | 0.079 | 0.063 | **0.063** |
+| Secretive species: bias (coverage) | −0.046 (0.32) | −0.044 (0.35) | −0.069 (0.28) | **−0.070 (0.23)** |
+| One-off transients: bias (RMSE) | −0.019 (0.092) | −0.016 (0.088) | −0.057 (0.071) | **−0.058 (0.072)** |
+| False change flags, unchanged ordinary species | 10 of 210 | 10 of 210 | 10 of 210 | **11 of 210** |
+| False change flags, transients | 1 of 30 | 4 of 30 | 4 of 30 | **4 of 30** |
+| Arrivals caught | 19 of 30 | 22 of 30 | 22 of 30 | **22 of 30** |
+| Departures caught | 19 of 30 | 24 of 30 | 24 of 30 | **24 of 30** |
+| Habitat false flags (classes on 5+ site-equivalents) | 24 of 840 | 19 of 840 | 18 of 840 | **17 of 840** |
+| Habitat shifts caught | 3 of 4 | 3 of 4 | 4 of 4 | **4 of 4** |
+| Habitat-level 90% interval coverage | 0.45 | 0.46 | 0.41 | **0.40** |
+
+The first three designs come from one recorded run and the shipped design from a second run with the same
+datasets and seeds (`VALIDATE_DESIGNS=shipped`).
+
+- **Accuracy.** The stratified sample and the detection prior together cut the error of statewide area used by
+  about a quarter, for ordinary species (RMSE 0.076 to 0.056) and for forest species (0.087 to 0.063). They also
+  caught more arrivals and departures, at the same rate of false flags (about 5% of unchanged species).
+- **What the prior costs.** It pulls area used down slightly for ordinary species (bias −0.010) and more for
+  secretive species (−0.070) and one-off transients (−0.058), whose true detection is far below the community's.
+  Their intervals cover the truth less often (0.23 and 0.42). Read rails, owls and passing raptors as low.
+- **Intervals run narrow.** In every design, 90% intervals for area used covered the truth 76–80% of the time. The
+  species' coastal-versus-inland factor is something habitat can't see.
+- **Weighted or unweighted detection** made no difference in simulation, where all 12 recruits land in upland
+  forest and hold its weight near 2. On the real weeks recruitment is much thinner and forest weights run 2.8–4. There, weighted detection filled the map
+  (see Methods), so detection is unweighted.
+- **Guilds.** Under the shipped design, a 99% interval flagged 4 of 180 unchanged guilds of 3–15 species (2.2%). An
+  earlier simulation (the first design: 130 grid cells, no coastal factor) gave 1.7% at 99% and 3.9% at 98%. It
+  flagged 15% of guilds that gained or lost one or two species (19% at 98%), and the summed area used covered the
+  truth 88% of the time. So the guild mark picks out guild-wide shifts; one or two species moving inside a guild of
   several shows in the species list instead.
-- **Habitat-level occupancy:** mean absolute error 0.08 in well-sampled habitats, but 90% intervals covered the
-  truth only about half the time. The levels are approximate, and the changes and statewide numbers are the
-  reliable part. Grouping the classes into 8 strata (`MODEL_UNITS=strata`) didn't fix this (coverage 0.50–0.54).
+- **Habitat-level occupancy** stays approximate: 90% intervals covered the truth 40–46% of the time. The changes and
+  the statewide numbers are the reliable part. Grouping the classes into 8 strata (`MODEL_UNITS=strata`) didn't
+  fix this in the earlier simulation.
 - An earlier version held the bootstrap's shrinkage target fixed. That cut runtime but more than doubled false
   habitat flags (28%), so every replicate now re-estimates it.
 
@@ -211,6 +245,9 @@ prior of a quarter site, 200 bootstrap replicates):
 
 - Hotspots aren't a random sample of the state. The weights make each habitat stratum count by its area, but
   within a stratum hotspots still lean coastal and accessible, and a stratum with few hotspots rests on those few.
+  Inland forest is the thin one. Lowering the gateway to 5 checklists adds 0–2 upland-forest hotspots a week
+  (`data/pool.json`), so forest holds 14–22% of sites against 59% of the state, and its sites carry weights of 2.8–4.
+  eBird personal locations would be the next source of inland sites; they are left out.
   Statewide numbers are model-based predictions, not design-based estimates. Cells whose habitat mix is unlike any
   sampled site are faded on the map.
 - The detection prior assumes a species is about as detectable as the week's well-detected species unless its own

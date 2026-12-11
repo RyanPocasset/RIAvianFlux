@@ -14,7 +14,7 @@ habitat area on every part of the model, within-stratum bootstrap); stratified w
 weighted detection; and the shipped design, stratified with the prior and detection fitted to every site equally
 (weights for use only). Reports area used (PAO) accuracy and 90% interval coverage by species group, forest species
 apart; false change flags (98% interval) for species that did not change; arrivals, departures and habitat shifts
-caught; habitat-level coverage; and, for the shipped design, guild change flags at 99%. Each design takes 5-10
+caught; habitat-level coverage; and, for the shipped design, guild change flags at 99%. Each design takes 5-20
 minutes per dataset on two cores.
 
     python tests/validate_model.py [datasets]
