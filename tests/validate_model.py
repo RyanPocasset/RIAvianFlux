@@ -11,8 +11,9 @@ design adds 12 recruited sites in the strata short of their area share, spread e
     60% of the time, so the same site rarely detects it twice (eBird's Bald Eagles and ravens).
 Designs fit the same data: current (the 70 sites, unweighted, no detection prior); stratified (82 sites, weights to
 habitat area on every part of the model, within-stratum bootstrap); stratified with the shared detection prior and
-weighted detection; and the shipped design, stratified with the prior and detection fitted to every site equally
-(weights for use only). Reports area used (PAO) accuracy and 90% interval coverage by species group, forest species
+weighted detection; hotspots only, stratified with the prior and detection fitted to every site equally (weights for
+use only); and the shipped design, which adds 36 personal-location sites in the strata still short, placed with no
+coastal lean and mostly visited once (1-4 visits, my pick of their spread). Reports area used (PAO) accuracy and 90% interval coverage by species group, forest species
 apart; false change flags (98% interval) for species that did not change; arrivals, departures and habitat shifts
 caught; habitat-level coverage; and, for the shipped design, guild change flags at 99%. Each design takes 5-20
 minutes per dataset on two cores.
@@ -38,10 +39,13 @@ import strata as st  # noqa: E402
 # salt water
 REAL_MIX = np.array([0.177, 0.018, 0.037, 0.078, 0.231, 0.040, 0.020, 0.399])
 N_BASE, N_RECRUIT = 70, 12
+N_PERSONAL = 36                                           # personal-location sites in strata still short (my pick)
+PERSONAL_VISITS = ([1, 2, 3, 4], [0.55, 0.25, 0.12, 0.08])  # their visits in a week (my pick)
 FOREST = ("upland_decid", "conifer_mixed", "dry_outwash", "wetmesic_decid", "swamp_decid", "awc_swamp")
-# name: (stratified sample with weights, shared detection prior, detection weighted too)
-ALL_DESIGNS = {"current": (False, False, False), "stratified": (True, False, True),
-               "prior, weighted detection": (True, True, True), "shipped": (True, True, False)}
+# name: (stratified sample with weights, shared detection prior, detection weighted too, personal-location sites)
+ALL_DESIGNS = {"current": (False, False, False, False), "stratified": (True, False, True, False),
+               "prior, weighted detection": (True, True, True, False), "hotspots only": (True, True, False, False),
+               "shipped": (True, True, False, True)}
 DESIGNS = tuple(k for k in ALL_DESIGNS if k in os.environ.get("VALIDATE_DESIGNS", ",".join(ALL_DESIGNS)).split(","))
 REPS = int(os.environ.get("VALIDATE_REPS", 200))       # bootstrap replicates (fewer only for a quick smoke test)
 
@@ -86,6 +90,22 @@ def main(n_sets=3):
         cells = np.array(base + recruits)
         H, coastal, n_all = G[cells], coast[cells], len(cells)
         strat_all = dom[cells]
+        # personal-location sites in the strata still short (own random stream, so the rest of a dataset is the
+        # same with or without them)
+        prng = np.random.default_rng(900 + rep)
+        counts2 = np.bincount(strat_all, minlength=st.NS)
+        short2 = sorted(st.short_of_target(counts2, n_all))
+        t2 = st.targets(n_all)
+        deficit2 = np.array([max(0.0, t2[u] - counts2[u]) for u in short2])
+        alloc2 = np.floor(N_PERSONAL * deficit2 / deficit2.sum()).astype(int)
+        alloc2[np.argmax(deficit2)] += N_PERSONAL - alloc2.sum()
+        pcells = []
+        for u, k in zip(short2, alloc2):
+            pool_u = np.setdiff1d(np.flatnonzero(dom == u), cells)
+            pcells += list(prng.choice(pool_u, min(k, len(pool_u)), replace=False))
+        pcells = np.array(pcells, int)
+        Hp, coastal_p, n_p = G[pcells], coast[pcells], len(pcells)
+        H_full, strat_full = np.vstack([H, Hp]), np.r_[strat_all, dom[pcells]]
 
         # ---- species
         S_reg, S_sec, S_tr = 100, 10, 10
@@ -136,7 +156,17 @@ def main(n_sets=3):
             Y = (r.random(p.shape) < p) & z[site]
             bird_day = r.integers(0, 7, (n_all, len(tra)))
             Y[:, tra] = (r.random((len(site), len(tra))) < 0.6) & (day[:, None] == bird_day[site]) & z[site][:, tra]
-            return site, hrs, Y.astype(np.uint8)
+            rp = np.random.default_rng(seed + 50_000)                 # the personal sites, after the rest
+            zp = rp.random((n_p, S)) < -np.expm1(-eta(Hp, coastal_p, lam))
+            Jp = rp.choice(PERSONAL_VISITS[0], n_p, p=PERSONAL_VISITS[1])
+            sp = np.repeat(np.arange(n_p), Jp)
+            hp = np.clip(rp.lognormal(0, 0.7, len(sp)), 0.25, 4)
+            dp = np.concatenate([rp.choice(7, j, replace=False) for j in Jp])
+            pp = 1 - (1 - np.nan_to_num(q)[None]) ** (hp[:, None] ** 0.5)
+            Yp = (rp.random(pp.shape) < pp) & zp[sp]
+            bdp = rp.integers(0, 7, (n_p, len(tra)))
+            Yp[:, tra] = (rp.random((len(sp), len(tra))) < 0.6) & (dp[:, None] == bdp[sp]) & zp[sp][:, tra]
+            return np.r_[site, n_all + sp], np.r_[hrs, hp], np.vstack([Y, Yp]).astype(np.uint8)
 
         sims = [simulate(lam, 11 * rep + i) for i, lam in enumerate((lamA, lamB))]
         truth = {"A": (true_pao(lamA), true_theta(lamA)), "B": (true_pao(lamB), true_theta(lamB))}
@@ -146,14 +176,14 @@ def main(n_sets=3):
 
         for dz in DESIGNS:
             t = time.time()
-            stratified, prior, wdet = ALL_DESIGNS[dz]
-            n = n_all if stratified else N_BASE
-            strata = strat_all[:n] if stratified else None
-            weights = st.site_weights(strat_all[:n]) if stratified else None
+            stratified, prior, wdet, personal = ALL_DESIGNS[dz]
+            n = n_all + n_p if personal else (n_all if stratified else N_BASE)
+            strata = strat_full[:n] if stratified else None
+            weights = st.site_weights(strat_full[:n]) if stratified else None
             fits = []
             for i, (site, hrs, Y) in enumerate(sims):
                 keep = site < n
-                d = model.Data(H[:n], site[keep], hrs[keep], Y[keep])
+                d = model.Data(H_full[:n], site[keep], hrs[keep], Y[keep])
                 gamma = model.profile_gamma(d, m=weights if wdet else None)
                 P = model.fit_full(d, gamma, m=weights, detection_prior=prior, weighted_detection=wdet)
                 B = model.bootstrap(d, P, reps=REPS, seed=1000 * rep + i, strata=strata, weights=weights)
@@ -181,7 +211,7 @@ def main(n_sets=3):
             tl, thh = np.percentile(BB["theta"] - BA["theta"], [1, 99], 0)
             dth = -np.expm1(-PB["Lam"]) + np.expm1(-PA["Lam"])
             cflag = ((tl > 0) | (thh < 0)) & (np.abs(dth) >= 0.10)
-            sup = H[:n].sum(0) >= 5
+            sup = H_full[:n].sum(0) >= 5
             add(dz, "cls_fp", cflag[sup][:, same_reg].ravel())
             for s in shift:
                 k = shift_to[s]
