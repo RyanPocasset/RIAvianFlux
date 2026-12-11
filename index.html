@@ -133,12 +133,16 @@
         one-hour visit and γ fitted each week across all species. Repeat visits separate use from detection.
         Each habitat's rate is shrunk lightly toward the species' statewide rate, so thinly sampled habitats don't
         swing on a site or two. <b>Sites are weighted</b> so every habitat stratum counts by its share of Rhode
-        Island's area, whatever the sample's mix (weights capped at 4× the average). Each species' one-hour detection
-        q has a <b>prior shared across species</b>, centred on the week's well-detected species (detected twice or more
-        at three or more sites) and as strong as their spread allows, 2 to 30 visits' worth. A species seen only once
-        per site then borrows detectability from the rest instead of being spread across the state. Intervals are 90%
-        site-bootstrap intervals: whole sites with their visits are resampled 200 times within their strata, with the
-        shrinkage target and the detection prior re-estimated in every replicate.</p>
+        Island's area in estimating use, whatever the sample's mix (weights capped at 4× the average).
+        <b>Detection is not weighted</b>: each species' one-hour detection q and the effort exponent are fitted to every
+        site equally, then held while the weighted fit estimates use. How detectable a bird is belongs to the species
+        and the visit, not to how the sample's habitats are balanced, and weighting it let a few heavily weighted inland
+        sites set q for species seen once at each of them, which then filled the map. Each species' q has a <b>prior
+        shared across species</b>, centred on the week's well-detected species (detected twice or more at three or more
+        sites) and as strong as their spread allows, 2 to 30 visits' worth. A species seen only once per site then
+        borrows detectability from the rest instead of being spread across the state. Intervals are 90% site-bootstrap
+        intervals: whole sites with their visits are resampled 200 times within their strata, and every replicate
+        refits detection, the detection prior and the shrinkage target.</p>
     </details>
     <details>
       <summary>Statewide map and flux</summary>

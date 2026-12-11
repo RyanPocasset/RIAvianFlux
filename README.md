@@ -141,9 +141,18 @@ maximum likelihood (EM, all species at once). Each habitat's rate is shrunk towa
 a gamma prior worth a quarter of a site.
 
 *Site weights.* Each site carries its stratum's share of Rhode Island's area divided by the stratum's share of the
-week's sites (rescaled to average 1, capped at 4; `pipeline/strata.py`). The weights enter the likelihood, the
-statewide rate the shrinkage pulls toward and the effort exponent, so each stratum counts by its area whatever the
+week's sites (rescaled to average 1, capped at 4; `pipeline/strata.py`). The weights enter the estimate of use (the
+habitat rates and the statewide rate the shrinkage pulls toward), so each stratum counts by its area whatever the
 sample's mix. Strata with no sites this week drop out and the rest share their area.
+
+*Detection is fitted to every site equally.* Each species' *q* and the effort exponent γ come from an unweighted
+fit and are then held while the weighted fit estimates use. Detectability belongs to the species and the visit, not
+to how the sample's habitats are balanced. The first version weighted detection too. On the real weeks, a few
+inland forest sites carrying weights of 3–4 then set *q*, and species seen once at each of them got a small *q* and
+filled the map: Red-shouldered Hawk at over 95% of the state from 3 of 52 sites in 2026-W49, Common Raven at 99.4%
+in W44, Eastern Towhee at 99.6% in W48. In a replay of the eight weeks (all visits set to an hour), estimates of 95%
+or more of the state rose from 5 species-weeks under the old design to 14 with weighted detection. With detection
+unweighted, 6 remain, all of them birds found almost everywhere: Blue Jay, American Crow, American Robin, Song Sparrow.
 
 *Detection prior.* Every species' 1-hour detection *q* gets one beta prior, shared across species. It is centred
 on the mean *q* of the species whose detection the data pin down (detected on two or more visits at three or more
@@ -152,8 +161,8 @@ a species seen once at each of a few sites, such as a passing eagle or raven, ge
 explains every visit that missed it as a miss and puts it at nearly every site. With the prior it borrows
 detectability from the rest.
 
-Intervals are 90% site-bootstrap percentiles: 200 resamples of whole sites, drawn within strata, with the
-shrinkage target and the detection prior re-estimated in every resample. Holding the target fixed made thinly
+Intervals are 90% site-bootstrap percentiles: 200 resamples of whole sites, drawn within strata. Every resample
+refits detection (unweighted), the detection prior and the shrinkage target. Holding the target fixed made thinly
 sampled habitats look far more precise than they are.
 
 **Statewide prediction and flux.** Rates predict use on the grid from each cell's habitat densities. The

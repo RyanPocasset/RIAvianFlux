@@ -33,7 +33,8 @@ MIN_CLASS_CHANGE = 0.10   # ...and, for a habitat's occupancy, when it moved at 
 # 12% for 90% intervals, with the same real arrivals, departures and habitat shifts caught)
 GUILD_CHANGE_CI = (0.5, 99.5)  # a guild's change in summed area used is credible when this 99% interval excludes zero
 # (simulation: 1.7% of unchanged guilds flagged, 3.9% at 98%; guilds gaining or losing 1-2 species flagged 15%, 19%)
-MODEL_VERSION = "occ-mix-2"      # 2: habitat-stratified sample, area weights, shared detection prior
+MODEL_VERSION = "occ-mix-3"      # 2: habitat-stratified sample, area weights, shared detection prior;
+                                 # 3: detection fitted to every site equally, weights for use only
 UNITS, UNIT_M = model_units()          # habitat units the model is fitted on, (K, U) class -> unit
 
 
@@ -179,7 +180,7 @@ def fit_week(week, sites, hotspots, info, grid_G, grid_area, grid_sig):
             rows.append(y)
     d = model.Data(H, site_of, hours, np.array(rows))
     weights = st.site_weights(stratum)              # each stratum counts by its share of Rhode Island's area
-    gamma = model.profile_gamma(d, m=weights)
+    gamma = model.profile_gamma(d)                  # detection (gamma, q) from every site equally: see model.py
     point = model.fit_full(d, gamma, m=weights)
     boot = model.bootstrap(d, point, reps=BOOT_REPS, seed=int(hashlib.sha1(f"{SEED}{week}".encode()).hexdigest()[:8], 16),
                            strata=stratum, weights=weights)
@@ -406,7 +407,8 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=())
                     "boot": int(theta_b.shape[0]), "radius_m": SITE_RADIUS_M, "max_visits": MAX_VISITS,
                     "change_interval": 0.98, "min_class_change": MIN_CLASS_CHANGE,
                     "guild_change_interval": round((GUILD_CHANGE_CI[1] - GUILD_CHANGE_CI[0]) / 100, 3),
-                    "design": "habitat-stratified, area-weighted", "weight_cap": st.WEIGHT_CAP}
+                    "design": "habitat-stratified, area-weighted use, unweighted detection",
+                    "weight_cap": st.WEIGHT_CAP}
     qp = np.asarray(fit["qprior"], float)
     if np.isfinite(qp).all():          # the shared detection prior: mean 1 h detection and strength in visits
         doc["model"]["detection_prior"] = {"mean": round(float(qp[0]), 3), "visits": round(float(qp[1]), 1)}

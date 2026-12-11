@@ -9,13 +9,16 @@ design adds 12 recruited sites in the strata short of their area share, spread e
   - 10 secretive species: resident all week, detection 0.04-0.10 on a 1 h visit.
   - 10 one-off transients: at a used site the bird is there on one day of the week, and a visit that day finds it
     60% of the time, so the same site rarely detects it twice (eBird's Bald Eagles and ravens).
-Three designs fit the same data: current (the 70 sites, unweighted, no detection prior), stratified (82 sites,
-weights to habitat area, within-stratum bootstrap), and stratified with the shared detection prior. Reports area
-used (PAO) accuracy and 90% interval coverage by species group, forest species apart; false change flags (98%
-interval) for species that did not change; arrivals, departures and habitat shifts caught; habitat-level coverage;
-and, for the last design, guild change flags at 99%. Takes about 15 minutes per dataset on two cores.
+Designs fit the same data: current (the 70 sites, unweighted, no detection prior); stratified (82 sites, weights to
+habitat area on every part of the model, within-stratum bootstrap); stratified with the shared detection prior and
+weighted detection; and the shipped design, stratified with the prior and detection fitted to every site equally
+(weights for use only). Reports area used (PAO) accuracy and 90% interval coverage by species group, forest species
+apart; false change flags (98% interval) for species that did not change; arrivals, departures and habitat shifts
+caught; habitat-level coverage; and, for the shipped design, guild change flags at 99%. Each design takes 5-10
+minutes per dataset on two cores.
 
     python tests/validate_model.py [datasets]
+    VALIDATE_DESIGNS=current,shipped python tests/validate_model.py    # a subset (same simulated data and seeds)
 """
 import json
 import os
@@ -36,7 +39,10 @@ import strata as st  # noqa: E402
 REAL_MIX = np.array([0.177, 0.018, 0.037, 0.078, 0.231, 0.040, 0.020, 0.399])
 N_BASE, N_RECRUIT = 70, 12
 FOREST = ("upland_decid", "conifer_mixed", "dry_outwash", "wetmesic_decid", "swamp_decid", "awc_swamp")
-DESIGNS = ("current", "stratified", "stratified+prior")
+# name: (stratified sample with weights, shared detection prior, detection weighted too)
+ALL_DESIGNS = {"current": (False, False, False), "stratified": (True, False, True),
+               "prior, weighted detection": (True, True, True), "shipped": (True, True, False)}
+DESIGNS = tuple(k for k in ALL_DESIGNS if k in os.environ.get("VALIDATE_DESIGNS", ",".join(ALL_DESIGNS)).split(","))
 REPS = int(os.environ.get("VALIDATE_REPS", 200))       # bootstrap replicates (fewer only for a quick smoke test)
 
 
@@ -140,14 +146,16 @@ def main(n_sets=3):
 
         for dz in DESIGNS:
             t = time.time()
-            n = N_BASE if dz == "current" else n_all
-            strata = None if dz == "current" else strat_all[:n]
-            weights = None if dz == "current" else st.site_weights(strat_all[:n])
+            stratified, prior, wdet = ALL_DESIGNS[dz]
+            n = n_all if stratified else N_BASE
+            strata = strat_all[:n] if stratified else None
+            weights = st.site_weights(strat_all[:n]) if stratified else None
             fits = []
             for i, (site, hrs, Y) in enumerate(sims):
                 keep = site < n
                 d = model.Data(H[:n], site[keep], hrs[keep], Y[keep])
-                P = model.fit_full(d, model.profile_gamma(d, m=weights), m=weights, detection_prior=dz.endswith("prior"))
+                gamma = model.profile_gamma(d, m=weights if wdet else None)
+                P = model.fit_full(d, gamma, m=weights, detection_prior=prior, weighted_detection=wdet)
                 B = model.bootstrap(d, P, reps=REPS, seed=1000 * rep + i, strata=strata, weights=weights)
                 fits.append((P, B, np.stack([pao_of(x.astype(float)) for x in B["lam"]])))
             (PA, BA, pa), (PB, BB, pb) = fits
@@ -182,7 +190,7 @@ def main(n_sets=3):
             lo, hi = np.percentile(BA["theta"], [5, 95], 0)
             tt = truth["A"][1]
             add(dz, "lvl_cov", ((lo <= tt) & (tt <= hi))[sup][:, reg].ravel())
-            if dz == "stratified+prior":
+            if dz == "shipped":
                 gr = np.random.default_rng(500 + rep)
                 dg = pb - pa
                 for _ in range(60):
@@ -200,7 +208,7 @@ def main(n_sets=3):
     def rmse(dz, k):
         return float(np.sqrt(np.mean(np.square(out[dz][k]))))
 
-    print(f"\n{'':38s}" + "".join(f"{dz:>18s}" for dz in DESIGNS))
+    print(f"\n{'':38s}" + "".join(f"{dz[:26]:>27s}" for dz in DESIGNS))
     rows = [("area used, ordinary: bias", lambda dz: f"{m(dz, 'err_reg'):+.4f}"),
             ("area used, ordinary: RMSE", lambda dz: f"{rmse(dz, 'err_reg'):.4f}"),
             ("area used, ordinary: 90% coverage", lambda dz: f"{m(dz, 'cov_reg'):.2f}"),
@@ -221,8 +229,9 @@ def main(n_sets=3):
             ("habitat shifts caught", lambda dz: f"{m(dz, 'shift_hit'):.2f}"),
             ("habitat-level 90% coverage", lambda dz: f"{m(dz, 'lvl_cov'):.2f}")]
     for label, f in rows:
-        print(f"{label:38s}" + "".join(f"{f(dz):>18s}" for dz in DESIGNS))
-    print(f"guild change flags for unchanged guilds at 99% (stratified+prior): {m('stratified+prior', 'g_fp99'):.3f}")
+        print(f"{label:38s}" + "".join(f"{f(dz):>27s}" for dz in DESIGNS))
+    if "shipped" in DESIGNS:
+        print(f"guild change flags for unchanged guilds at 99% (shipped): {m('shipped', 'g_fp99'):.3f}")
     keep = os.environ.get("VALIDATE_OUT")              # optional: every unit's value, for follow-up questions
     if keep:
         try:

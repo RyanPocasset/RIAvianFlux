@@ -11,8 +11,11 @@ rate by PRIOR_SITES site-equivalents (a gamma prior), so sparse classes borrow s
 Each species' 1 h detection q_s has a beta prior shared across species (community_prior): centred on the species
 whose detection the data identify (detected twice or more at several sites), as strong as their spread allows. A
 species seen once per site then borrows detection from the rest instead of taking a tiny q and a huge psi.
-Sites can carry weights m (post-stratification to habitat area: strata.py). Uncertainty comes from a site
-bootstrap: whole sites, with their visits, are resampled within their strata.
+Sites can carry weights m (post-stratification to habitat area: strata.py). The weights are for site use only:
+detection (q and the effort exponent) is a property of the species and the visit, so it is fitted to every site
+equally and then held while the weighted fit estimates use (fit_full). Weighting detection too let a few heavily
+weighted sites set q, and species seen once at each of those sites took a tiny q and filled the map. Uncertainty
+comes from a site bootstrap: whole sites, with their visits, are resampled within their strata.
 """
 from __future__ import annotations
 
@@ -59,9 +62,10 @@ def _loglik(d: Data, Lam, r, e, E, m):
 
 
 def fit(d: Data, gamma=0.5, m=None, Lam0=None, r0=None, lam_bar=None, prior=PRIOR_SITES, iters=600, tol=1e-8,
-        qa=None, qb=None):
+        qa=None, qb=None, fix_q=False):
     """Returns dict(Lam (K,S), q (S,), ll (S,), psi (n,S), iters). qa, qb: pseudo detections and non-detections
-    on 1 h visits for each species' q (default Q_PRIOR each)."""
+    on 1 h visits for each species' q (default Q_PRIOR each). fix_q: hold detection at r0 (r = log(1 - q)) and fit
+    use only."""
     pa = Q_PRIOR if qa is None else qa
     pb = Q_PRIOR if qb is None else qb
     n, K, S = d.n, d.K, d.S
@@ -92,7 +96,7 @@ def fit(d: Data, gamma=0.5, m=None, Lam0=None, r0=None, lam_bar=None, prior=PRIO
         Lam = np.maximum(Lam, 1e-10)
         # detection: a few Newton steps on r = log(1 - q), concave, weighted by use
         a = mv[:, None] * w[d.site]                                 # (V, S)
-        for _ in range(3):
+        for _ in range(0 if fix_q else 3):
             u = np.exp(np.minimum(e[:, None] * r[None, :], -EPS))
             g1 = np.where(d.Y > 0, -e[:, None] * u / (1 - u), e[:, None])
             g2 = np.where(d.Y > 0, -(e[:, None] ** 2) * u / (1 - u) ** 2, 0.0)
@@ -110,10 +114,10 @@ def fit(d: Data, gamma=0.5, m=None, Lam0=None, r0=None, lam_bar=None, prior=PRIO
     return {"Lam": Lam, "q": -np.expm1(r), "r": r, "ll": ll, "psi": psi, "iters": it + 1, "gamma": gamma}
 
 
-def fit_pooled(d: Data, gamma=0.5, m=None, qa=None, qb=None, Lam0=None, r0=None, iters=600):
+def fit_pooled(d: Data, gamma=0.5, m=None, qa=None, qb=None, Lam0=None, r0=None, iters=600, fix_q=False):
     """One statewide rate per species (K = 1): the shrinkage target and a fast profile for gamma."""
     pooled = Data(np.ones((d.n, 1)), d.site, d.hours, d.Y)
-    return fit(pooled, gamma, m=m, prior=0.0, qa=qa, qb=qb, Lam0=Lam0, r0=r0, iters=iters)
+    return fit(pooled, gamma, m=m, prior=0.0, qa=qa, qb=qb, Lam0=Lam0, r0=r0, iters=iters, fix_q=fix_q)
 
 
 def profile_gamma(d: Data, grid=(0.0, 0.2, 0.4, 0.6, 0.8, 1.0), m=None):
@@ -143,7 +147,9 @@ def prior_counts(cp):
     return kappa * qbar, kappa * (1 - qbar)
 
 
-def fit_full(d: Data, gamma, m=None, detection_prior=True):
+def _fit_detection(d: Data, gamma, m=None, detection_prior=True):
+    """The full model with detection free, under the shared detection prior: pooled fit, prior from it, pooled
+    refit, then the habitat fit. Returns (fit with lam_bar, community prior or None)."""
     pooled = fit_pooled(d, gamma, m=m)
     cp = qa = qb = None
     if detection_prior:
@@ -153,7 +159,23 @@ def fit_full(d: Data, gamma, m=None, detection_prior=True):
             pooled = fit_pooled(d, gamma, m=m, qa=qa, qb=qb, Lam0=pooled["Lam"], r0=pooled["r"])
     lam_bar = pooled["Lam"][0]
     res = fit(d, gamma, m=m, Lam0=np.tile(lam_bar, (d.K, 1)), r0=pooled["r"], lam_bar=lam_bar, qa=qa, qb=qb)
-    res.update(lam_bar=lam_bar, qprior=cp, detection_prior=bool(detection_prior))
+    res["lam_bar"] = lam_bar
+    return res, cp
+
+
+def fit_full(d: Data, gamma, m=None, detection_prior=True, weighted_detection=False):
+    """Point fit. With site weights m, detection comes from every site equally (unless weighted_detection) and is
+    then held while the weighted fit estimates use; without weights it is one fit."""
+    det, cp = _fit_detection(d, gamma, m if weighted_detection else None, detection_prior)
+    if m is None or weighted_detection:
+        res = det
+    else:
+        pooled = fit_pooled(d, gamma, m=m, Lam0=det["lam_bar"][None, :], r0=det["r"], fix_q=True)
+        lam_bar = pooled["Lam"][0]
+        res = fit(d, gamma, m=m, Lam0=det["Lam"], r0=det["r"], lam_bar=lam_bar, fix_q=True)
+        res.update(lam_bar=lam_bar, Lam_det=det["Lam"], lam_bar_det=det["lam_bar"])
+    res.update(qprior=cp, detection_prior=bool(detection_prior),
+               weighted_detection=bool(weighted_detection and m is not None))
     return res
 
 
@@ -162,22 +184,30 @@ _BOOT = {}
 
 def _boot_one(task):
     """One replicate (runs in a worker): returns lambda (K, S) and q (S,) as float32."""
-    b, m = task
-    d, point, pooled_d, iters = _BOOT["d"], _BOOT["point"], _BOOT["pooled_d"], _BOOT["iters"]
+    b, cnt = task
+    d, point, pooled_d, iters, w = _BOOT["d"], _BOOT["point"], _BOOT["pooled_d"], _BOOT["iters"], _BOOT["w"]
+    gamma = point["gamma"]
+    m_use = cnt * w
+    split = "Lam_det" in point                       # detection fitted unweighted, use weighted (fit_full)
+    m_det = cnt if split else m_use
     # re-estimate the shrinkage target in every replicate: holding it fixed drops its uncertainty and makes
     # thinly sampled classes look precise (validated: false change flags 0.28 fixed vs 0.11 re-estimated);
     # the same holds for the shared detection prior, which is re-estimated from the replicate too
-    pooled = fit(pooled_d, point["gamma"], m=m, prior=0.0, Lam0=point["lam_bar"][None, :], r0=point["r"],
-                 iters=iters)
+    lb0 = point["lam_bar_det"] if split else point["lam_bar"]
+    pooled = fit(pooled_d, gamma, m=m_det, prior=0.0, Lam0=lb0[None, :], r0=point["r"], iters=iters)
     qa = qb = None
     if point.get("detection_prior"):
-        cp = community_prior(d, pooled["q"], m)
+        cp = community_prior(d, pooled["q"], m_det)
         if cp is not None:
             qa, qb = prior_counts(cp)
-            pooled = fit(pooled_d, point["gamma"], m=m, prior=0.0, Lam0=pooled["Lam"], r0=pooled["r"], qa=qa, qb=qb,
+            pooled = fit(pooled_d, gamma, m=m_det, prior=0.0, Lam0=pooled["Lam"], r0=pooled["r"], qa=qa, qb=qb,
                          iters=iters)
-    res = fit(d, point["gamma"], m=m, Lam0=point["Lam"], r0=point["r"], lam_bar=pooled["Lam"][0], qa=qa, qb=qb,
-              iters=iters)
+    res = fit(d, gamma, m=m_det, Lam0=point["Lam_det"] if split else point["Lam"], r0=pooled["r"],
+              lam_bar=pooled["Lam"][0], qa=qa, qb=qb, iters=iters)
+    if split:                                        # then use, with the replicate's detection held
+        pu = fit(pooled_d, gamma, m=m_use, prior=0.0, Lam0=point["lam_bar"][None, :], r0=res["r"], iters=iters,
+                 fix_q=True)
+        res = fit(d, gamma, m=m_use, Lam0=point["Lam"], r0=res["r"], lam_bar=pu["Lam"][0], iters=iters, fix_q=True)
     return b, res["Lam"].astype(np.float32), res["q"].astype(np.float32)
 
 
@@ -194,8 +224,8 @@ def bootstrap(d: Data, point: dict, reps=200, seed=0, iters=300, workers=None, s
         cnt = np.zeros(d.n)
         for g in groups:
             cnt += np.bincount(g[rng.integers(0, len(g), len(g))], minlength=d.n)
-        tasks.append((b, cnt * w))
-    _BOOT.update(d=d, point=point, pooled_d=Data(np.ones((d.n, 1)), d.site, d.hours, d.Y), iters=iters)
+        tasks.append((b, cnt))
+    _BOOT.update(d=d, point=point, pooled_d=Data(np.ones((d.n, 1)), d.site, d.hours, d.Y), iters=iters, w=w)
     workers = workers or int(os.environ.get("FIT_WORKERS", 0)) or (os.cpu_count() or 1)
     lam = np.zeros((reps, d.K, d.S), np.float32)
     q = np.zeros((reps, d.S), np.float32)

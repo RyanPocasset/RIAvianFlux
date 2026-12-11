@@ -38,6 +38,10 @@ jobs:
       more: ${{ steps.fetch.outputs.more }}
     steps:
       - uses: actions/checkout@v6
+        with:
+          # the branch as it is when this job starts, not the commit that triggered the run: a run queued behind
+          # another one must build on that run's data commit, or its own data commit conflicts with it
+          ref: main
 
       - uses: actions/setup-python@v6
         with:
@@ -94,7 +98,8 @@ jobs:
           git add data
           if ! git diff --cached --quiet; then
             git commit -m "Update weekly bird data"
-            git pull --rebase --autostash
+            # data/ is derived: if another run's data landed meanwhile, this run's newer build wins
+            git pull --rebase -X theirs --autostash
             git push
           fi
 
