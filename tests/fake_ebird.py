@@ -68,7 +68,7 @@ SPUH = ("duck sp.", "Anatinae sp.", "duck")                                     
 
 
 class FakeEbird:
-    def __init__(self, start: dt.date, end: dt.date, n_hotspots=70, seed=3):
+    def __init__(self, start: dt.date, end: dt.date, n_hotspots=70, seed=3, n_personal=45):
         rng = np.random.default_rng(seed)
         grid = json.loads((ROOT / "static" / "grid.json").read_text())
         dens = np.asarray(grid["dens"], float) / 100
@@ -88,7 +88,23 @@ class FakeEbird:
                                   "lat": round(float(lat[i]), 6), "lng": round(float(lon[i]), 6),
                                   "latestObsDt": "2026-12-06 08:00", "numSpeciesAllTime": 120,
                                   "numChecklistsAllTime": int(rng.integers(5, 800)) if i % 9 else 7})
-        self.H = dens[idx]
+        # eBird personal locations, mostly in wooded country: three within 200 m of a hotspot (left to it), and
+        # pins 3 and 4 145 m apart (one yard under two pins: one site). Names stand in for private places.
+        forest = dens[:, [grid["classes"].index(k) for k in ("upland_decid", "conifer_mixed", "dry_outwash",
+                                                             "wetmesic_decid", "swamp_decid")]].sum(1)
+        pidx = rng.choice(len(dens), n_personal, replace=False, p=(0.05 + forest) / (0.05 + forest).sum())
+        px = grid["x0"] + (np.asarray(grid["col"])[pidx] + 0.5) * grid["cell"]
+        py = grid["y1"] - (np.asarray(grid["row"])[pidx] + 0.5) * grid["cell"]
+        plon = np.degrees(px / 6378137.0)
+        plat = np.degrees(2 * np.arctan(np.exp(py / 6378137.0)) - math.pi / 2)
+        pdens = dens[pidx].copy()
+        for i in range(3):
+            plat[i], plon[i], pdens[i] = self.hotspots[i]["lat"] + 0.0018, self.hotspots[i]["lng"], dens[idx[i]]
+        plat[4], plon[4], pdens[4] = plat[3] + 0.0013, plon[3], pdens[3]
+        self.personal = [{"locId": f"L{900000 + i}", "locName": f"Private Yard {i}", "personal": True,
+                          "subnational2Code": COUNTIES[i % 5], "lat": round(float(plat[i]), 6),
+                          "lng": round(float(plon[i]), 6)} for i in range(n_personal)]
+        self.H = np.vstack([dens[idx], pdens])
         K = self.H.shape[1]
         keys = [c["key"] for c in json.loads((ROOT / "static" / "habitat_classes.json").read_text())["classes"]]
         self.taxa = []
@@ -120,8 +136,9 @@ class FakeEbird:
             psi = -np.expm1(-(self.H @ lam))
             z = wr.random(psi.shape) < psi
             rows = []
-            for i, h in enumerate(self.hotspots):
-                for _ in range(int(rng.poisson(0.6 if i % 3 else 1.8))):
+            for i, h in enumerate(self.hotspots + self.personal):
+                rate = 0.3 if h.get("personal") else (0.6 if i % 3 else 1.8)
+                for _ in range(int(rng.poisson(rate))):
                     n_sub += 1
                     proto = rng.choice(["P21", "P22", "P20"], p=[0.4, 0.5, 0.1])
                     hrs = float(np.clip(rng.lognormal(0, 0.6), 0.1, 7))
@@ -167,7 +184,7 @@ class FakeEbird:
                 if h["subnational2Code"] != m.group(1):
                     continue
                 loc = {"locId": h["locId"], "name": h["locName"], "latitude": h["lat"], "longitude": h["lng"],
-                       "isHotspot": True, "locName": h["locName"], "lat": h["lat"], "lng": h["lng"],
+                       "isHotspot": not h.get("personal"), "locName": h["locName"], "lat": h["lat"], "lng": h["lng"],
                        "subnational2Code": h["subnational2Code"]}
                 out.append({"locId": h["locId"], "subId": rec["subId"], "userDisplayName": "Test Observer",
                             "numSpecies": rec["numSpecies"], "obsDt": day.strftime("%d %b %Y"),
@@ -184,7 +201,7 @@ class FakeEbird:
             for h, rec in self.by_day.get(day, []):
                 for o in rec["obs"]:
                     seen.setdefault(o["speciesCode"], {"speciesCode": o["speciesCode"], "locId": h["locId"],
-                                                       "locName": h["locName"], "locationPrivate": False,
+                                                       "locName": h["locName"], "locationPrivate": bool(h.get("personal")),
                                                        "obsDt": rec["obsDt"], "howMany": 1})
             return 200, list(seen.values()), hdr
         return 404, None, hdr

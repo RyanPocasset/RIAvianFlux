@@ -19,6 +19,7 @@ sys.path[:0] = [str(ROOT / "pipeline"), str(ROOT / "tests")]
 
 import build_weeks  # noqa: E402
 import fetch  # noqa: E402
+import strata as stx  # noqa: E402
 from common import week_bounds  # noqa: E402
 from ebird import Client  # noqa: E402
 from fake_ebird import FakeEbird  # noqa: E402
@@ -44,6 +45,9 @@ def main():
     build_weeks.build()
     idx = json.loads((TMP / "data" / "index.json").read_text())
     assert len(idx["weeks"]) == 3, idx
+    hotspots = json.loads((TMP / "cache" / "ebird" / "hotspots.json").read_text())["hotspots"]
+    hstr = stx.hotspot_strata(hotspots)
+    n_personal = n_one = 0
     for e in idx["weeks"]:
         doc = json.loads((TMP / "data" / "weeks" / f"{e['week']}.json").read_text())
         S = doc["species"]
@@ -75,7 +79,21 @@ def main():
                 assert len(g["prev_by_class"]) == nK
         assert all(0 <= p[0] <= 1 and p[1] <= p[0] + 1e-9 <= p[2] + 2e-9 for p in S["pao"]), "PAO inside its CI"
         assert doc["effort"]["sites"] >= 15
-        assert all(v[4] >= 2 for v in doc["sites"]), "every site has 2+ visits"
+        # personal locations and single visits only in strata short of their area share; personal sites are fitted
+        # and counted, never listed: every listed site is a hotspot
+        cands = fetch.candidates_for_week(e["week"], hotspots, hstr)
+        assert all(cands.stratum[x] in cands.short for x in cands.personal), "personal sites only where short"
+        for v in doc["sites"]:
+            assert v[0] in hotspots and v[4] >= 1
+            if v[4] < 2:
+                assert stx.dominant([v[6]])[0] in cands.short, ("a single visit outside a short stratum", v[0])
+        assert doc["effort"]["hotspot_sites"] == len(doc["sites"])
+        assert doc["effort"]["hotspot_sites"] + doc["effort"]["personal_sites"] == doc["effort"]["sites"]
+        n_personal += doc["effort"]["personal_sites"]
+        n_one += doc["effort"]["one_visit_sites"]
+        pers = fetch.personal_sites(e["week"], hotspots)
+        assert not {"PL900000", "PL900001", "PL900002"} & set(pers), "pins beside a hotspot are left to it"
+        assert not {"PL900003", "PL900004"} <= set(pers), "one yard under two pins is one site"
         allt = {h["locId"]: h["numChecklistsAllTime"] for h in fake.hotspots}
         used = {v[0] for v in doc["sites"]}
         assert all(allt[x] >= 5 for x in used), "activity gateway: no hotspot under 5 all-time checklists"
@@ -105,9 +123,23 @@ def main():
     after = {p.name: strip(json.loads(p.read_text())) for p in (TMP / "data" / "weeks").glob("*.json")}
     assert before == after, "cached rebuild changed the results"
     print("cached rebuild reproduces every week")
+    assert n_personal > 0 and n_one > 0, (n_personal, n_one)
+    # nothing written for the page names or places a personal location
+    secret = [p["locId"] for p in fake.personal] + [p["locName"] for p in fake.personal]
+    places = {(round(p["lat"], 5), round(p["lng"], 5)) for p in fake.personal}
+    for f in (TMP / "data").rglob("*.json"):
+        text = f.read_text()
+        leaks = [x for x in secret if x in text]
+        assert not leaks, (f.name, leaks[:3])
+        for v in (json.loads(text).get("sites") or []) if f.parent.name == "weeks" else []:
+            assert (v[2], v[3]) not in places, (f.name, "a personal location's coordinates")
+    print(f"personal-location sites fitted: {n_personal} site-weeks, none named or placed in data/; "
+          f"single-visit sites: {n_one}")
     pool = json.loads((TMP / "data" / "pool.json").read_text())
     assert pool["strata"] and all(len(v["20"]) == len(pool["strata"]) and all(a <= b <= c for a, b, c in
                                   zip(v["20"], v["10"], v["5"])) for v in pool["weeks"].values()), pool
+    assert all(sum(v["personal"]) > 0 and all(p <= u for p, u in zip(v["used_personal"], v["used"]))
+               for v in pool["weeks"].values()), pool
     print(f"pool: {pool['weeks']}")
     print(f"ok ({calls_full} requests in total); output in {TMP}")
 

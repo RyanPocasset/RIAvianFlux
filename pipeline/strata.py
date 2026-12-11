@@ -1,10 +1,11 @@
 """Habitat strata for a balanced sample.
 
-Each hotspot belongs to the AGIKS habitat stratum (common.STRATA) with the most area in its 500 m circle. Each
+Each site belongs to the AGIKS habitat stratum (common.STRATA) with the most area in its 500 m circle. Each
 stratum's target share of a week's sites is its share of Rhode Island's area: the share of the prediction grid
 whose 500 m circles are mostly that stratum. Strata below target recruit hotspots with fewer all-time checklists,
-the fetch fills the stratum furthest below target first, and the model weights each week's sites so every stratum
-counts in proportion to its area (post-stratification), whatever the sample's mix.
+eBird personal locations, and sites with a single eligible checklist that week; the fetch fills the stratum
+furthest below target first, and the model weights each week's sites so every stratum counts in proportion to its
+area (post-stratification), whatever the sample's mix.
 """
 from __future__ import annotations
 
@@ -51,7 +52,8 @@ def area_shares() -> np.ndarray:
 
 
 def hotspot_strata(hotspots: dict) -> dict:
-    """{locId: stratum index, or None where the habitat layer covers under half the 500 m circle}."""
+    """{locId: stratum index, or None where the habitat layer covers under half the 500 m circle}. Takes any
+    {id: {"lat", "lng"}} (hotspots or personal-location sites)."""
     import habitat
     locs = [loc for loc, h in hotspots.items() if h.get("lat") is not None and h.get("lng") is not None]
     if not locs:
@@ -95,14 +97,18 @@ def site_weights(strata_idx) -> np.ndarray:
     return w
 
 
-def balance(strata_idx, weights) -> list:
-    """Per stratum: area share, sites and the weight its sites carry (for the page's sample-balance table)."""
+def balance(strata_idx, weights, personal=None, single=None) -> list:
+    """Per stratum: area share, sites (of them personal-location sites and sites with one visit) and the weight
+    its sites carry (for the page's sample-balance table). Counts only."""
     s = np.asarray(strata_idx, int)
     w = np.asarray(weights, float)
+    pers = np.zeros(len(s), bool) if personal is None else np.asarray(personal, bool)
+    one = np.zeros(len(s), bool) if single is None else np.asarray(single, bool)
     sh = area_shares()
     out = []
     for u, st in enumerate(STRATA):
         k = s == u
         out.append({"key": st["key"], "label": st["short"], "color": st["color"], "area": round(float(sh[u]), 4),
-                    "sites": int(k.sum()), "weight": round(float(w[k].mean()), 2) if k.any() else None})
+                    "sites": int(k.sum()), "personal": int((k & pers).sum()), "one_visit": int((k & one).sum()),
+                    "weight": round(float(w[k].mean()), 2) if k.any() else None})
     return out

@@ -166,7 +166,7 @@ code { font-size: 12.5px; background: var(--panel); padding: 1px 4px; border-rad
 @media (max-width: 600px) { .panel .row { display: grid; grid-template-columns: 1fr 1fr; gap: 12px 16px; } }
 .balance th { cursor: default; }
 @media (max-width: 640px) {
-  .balance .bcol { display: none; }     /* the shares carry the numbers; the weight column stays on screen */
+  .balance .bcol, .balance .xcol { display: none; }   /* the shares carry the numbers; the weight stays on screen */
   .balance th { white-space: normal; }
   .balance th, .balance td { padding: 6px 7px; }
 }

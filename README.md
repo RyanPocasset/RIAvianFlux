@@ -30,7 +30,7 @@ Produced by **PPLT AGIKS** (Pocasset Pokanoket Land Trust; Ryan Healey). Bird da
   expected number of its species using a site, filters the species list to the guild, and opens a guild panel:
   its statewide species per site and change, species per site in each habitat, its trend and its members.
 - **Sample balance** (under the map): the week's sites in each habitat stratum against the stratum's share of
-  Rhode Island, and the weight each stratum's sites carry in the model.
+  Rhode Island, how many are personal locations or single visits, and the weight each stratum's sites carry.
 - **Species**: area used this week with its 90% interval, change from last week, sites detected, detection on a
   1-hour visit and days reported in RI. Click a species for its occupancy by habitat and its trend.
 - **Arrivals and departures**: first reports in RI in three weeks or more, and species on sites last week that went
@@ -118,15 +118,28 @@ Rebuild habitat layer**.
 
 ## Methods
 
-**Sites and visits.** A site is an eBird hotspot with at least two eligible visits in the week. Each hotspot
+**Sites and visits.** A site is an eBird hotspot with at least two eligible visits in the week. Each site
 belongs to the habitat stratum that fills most of its 500 m circle: the 8 groups of AGIKS classes (upland forest,
 wet forest and swamp, shrubland, grass and fields, developed, fresh marsh and water, salt marsh and shore, salt
 water). Hotspots crowd the coast, so selection is balanced by stratum. Each stratum's target is its share of Rhode
 Island's area times the week's candidate sites, and at least 3. Established hotspots (20 or more checklists
-all-time) qualify everywhere. In strata with fewer of them than their target, hotspots with 5 or more checklists
-qualify too, and the fetch spends its requests on the stratum furthest below its target first. `data/pool.json`
-counts each week's hotspots per stratum at the 20-, 10- and 5-checklist gateways, and the sites used. Up to four
-visits are used per site. A visit is a complete checklist, stationary or
+all-time) qualify everywhere. In strata with fewer of them than their target, more sites qualify, and the fetch
+spends its requests on the stratum furthest below its target first:
+
+- hotspots with 5 or more all-time checklists;
+- eBird personal locations. A pin within 500 m of a hotspot that could be a site is left to that hotspot, and pins
+  within 500 m of a busier pin join it, so one yard or trail logged under several pins is one site;
+- any of these with a single eligible visit that week (elsewhere a site needs two).
+
+Lowering the hotspot gateway alone added 0–2 upland-forest sites a week: inland, people mostly bird at their own
+locations. `data/pool.json` counts each week's candidates per stratum: hotspots at the 20-, 10- and 5-checklist
+gateways, hotspots with a single checklist, personal-location sites, and the sites used (with how many were
+personal or had one visit). Up to four visits are used per site.
+
+*Personal locations stay private.* A personal location is often someone's home. Its name, coordinates and habitat
+are used inside the pipeline only: the weekly files list and map hotspots alone, and personal-location sites appear
+only as counts (per stratum in the balance table, and per species as sites and detections summed over all of
+them). A visit is a complete checklist, stationary or
 traveling, 5 minutes to 6 hours, at most 5 km and 10 observers. Shared copies of a group checklist count once.
 Subspecies groups and forms roll up to species, and spuhs, slashes, hybrids and domestics are dropped.
 (Johnston et al. 2021; Strimas-Mackey et al. 2023.)
@@ -243,11 +256,14 @@ datasets and seeds (`VALIDATE_DESIGNS=shipped`).
 
 ## Limits
 
-- Hotspots aren't a random sample of the state. The weights make each habitat stratum count by its area, but
-  within a stratum hotspots still lean coastal and accessible, and a stratum with few hotspots rests on those few.
-  Inland forest is the thin one. Lowering the gateway to 5 checklists adds 0–2 upland-forest hotspots a week
-  (`data/pool.json`), so forest holds 14–22% of sites against 59% of the state, and its sites carry weights of 2.8–4.
-  eBird personal locations would be the next source of inland sites; they are left out.
+- Sites aren't a random sample of the state. The weights make each habitat stratum count by its area, but within
+  a stratum sites still lean coastal and accessible, and a stratum with few sites rests on those few. Among
+  hotspots, inland forest was the thin one (14–22% of sites against 59% of the state); personal locations and
+  single visits fill it out.
+- Personal locations are often yards with feeders, so inland sites lean toward feeder birds (chickadees, titmice,
+  woodpeckers, jays) and toward clearings and edges rather than forest interior.
+- A single-visit site says where a species was or wasn't seen but nothing about how often it is missed: those sites
+  lean on the detection rates estimated where there are repeat visits.
   Statewide numbers are model-based predictions, not design-based estimates. Cells whose habitat mix is unlike any
   sampled site are faded on the map.
 - The detection prior assumes a species is about as detectable as the week's well-detected species unless its own

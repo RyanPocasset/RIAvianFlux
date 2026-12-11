@@ -1,6 +1,7 @@
 """Fit the habitat-density occupancy model for each target week and write data/weeks/<week>.json.
 
-Per week: robust hotspot sites (activity gateway), their AGIKS habitat densities within 500 m, up to 4 eligible
+Per week: robust hotspot sites (activity gateway; in habitat strata short of their share of Rhode Island also
+eBird personal locations and single-visit sites), their AGIKS habitat densities within 500 m, up to 4 eligible
 visits each, species detections summed per site; the occupancy fit with a site bootstrap; statewide prediction
 on the ~1 km grid (proportion of area occupied, PAO); week-over-week flux (change in class occupancy and PAO),
 community turnover per habitat class, and statewide arrivals and departures from eBird's daily species lists.
@@ -17,7 +18,7 @@ import numpy as np
 import habitat
 import model
 import strata as st
-from common import (BOOT_REPS, CACHE, DATA, MAX_FETCH_PER_SITE, MAX_VISITS, MIN_VISITS, MODEL_UNITS, SEED, SITE_RADIUS_M,
+from common import (BOOT_REPS, CACHE, DATA, MAX_FETCH_PER_SITE, MAX_VISITS, MODEL_UNITS, SEED, SITE_RADIUS_M,
                     STATIC, log, model_units, prev_week, read_json, rnd, target_weeks, today_local, week_bounds,
                     week_days, week_is_final, write_json)
 from fetch import EB, candidates_for_week, eligible, load_feed, load_species, load_visits, pool_counts
@@ -33,8 +34,9 @@ MIN_CLASS_CHANGE = 0.10   # ...and, for a habitat's occupancy, when it moved at 
 # 12% for 90% intervals, with the same real arrivals, departures and habitat shifts caught)
 GUILD_CHANGE_CI = (0.5, 99.5)  # a guild's change in summed area used is credible when this 99% interval excludes zero
 # (simulation: 1.7% of unchanged guilds flagged, 3.9% at 98%; guilds gaining or losing 1-2 species flagged 15%, 19%)
-MODEL_VERSION = "occ-mix-3"      # 2: habitat-stratified sample, area weights, shared detection prior;
-                                 # 3: detection fitted to every site equally, weights for use only
+MODEL_VERSION = "occ-mix-4"      # 2: habitat-stratified sample, area weights, shared detection prior;
+                                 # 3: detection fitted to every site equally, weights for use only;
+                                 # 4: personal locations and single-visit sites in strata short of their area
 UNITS, UNIT_M = model_units()          # habitat units the model is fitted on, (K, U) class -> unit
 
 
@@ -56,7 +58,8 @@ def load_taxonomy():
 
 # ------------------------------------------------------------------------------------------ data assembly
 def week_sites(week, hotspots, roll, strata=None):
-    """Usable sites: [(loc, [visit records])] with >= MIN_VISITS eligible visits (groups once, at most 4)."""
+    """Usable sites: [(site, [visit records])] with enough eligible visits (groups once, at most 4): MIN_VISITS,
+    or one in a stratum short of its area share. Also returns the candidates (personal sites and their places)."""
     cands = candidates_for_week(week, hotspots, strata)
     fetched = load_visits(week)["fetched"]
     sites, done = [], 0
@@ -79,9 +82,9 @@ def week_sites(week, hotspots, roll, strata=None):
                 break
         if len(recs) >= MAX_VISITS or tried >= min(MAX_FETCH_PER_SITE, len(seq)):
             done += 1
-        if len(recs) >= MIN_VISITS:
+        if len(recs) >= cands.min_visits[loc]:
             sites.append((loc, recs))
-    return sites, len(cands), done
+    return sites, len(cands), done, cands
 
 
 def feed_stats(week):
@@ -144,14 +147,17 @@ def fit_key(week, sites, codes, grid_sig):
     return hashlib.sha1(blob.encode()).hexdigest()[:20]
 
 
-def fit_week(week, sites, hotspots, info, grid_G, grid_area, grid_sig):
-    """Fit one week (or load its cached fit). Returns plain arrays over the week's own species, or None."""
+def fit_week(week, sites, places, info, grid_G, grid_area, grid_sig, personal=frozenset()):
+    """Fit one week (or load its cached fit). places: {site: {"lat", "lng"}} for hotspots and personal sites.
+    Returns plain arrays over the week's own species, or None."""
     locs = [loc for loc, _ in sites]
-    lat = [hotspots[loc]["lat"] for loc in locs]
-    lng = [hotspots[loc]["lng"] for loc in locs]
+    lat = [places[loc]["lat"] for loc in locs]
+    lng = [places[loc]["lng"] for loc in locs]
     H, cov = habitat.densities_lonlat(lng, lat, SITE_RADIUS_M)
     keep = cov >= MIN_COVERAGE
     sites = [s for s, k in zip(sites, keep) if k]
+    is_personal = np.array([loc in personal for loc, _ in sites], bool)       # never published, site by site
+    one_visit = np.array([len(recs) == 1 for _, recs in sites], bool)
     stratum = st.dominant(H[keep])                                             # habitat stratum of each site
     H = H[keep] @ UNIT_M                                                       # densities per habitat unit
     if len(sites) < MIN_SITES:
@@ -193,7 +199,7 @@ def fit_week(week, sites, hotspots, info, grid_G, grid_area, grid_sig):
          "H": H, "site": d.site, "hours": d.hours, "D": d.D.astype(np.int16), "Lam": point["Lam"], "r": point["r"],
          "q": point["q"], "gamma": np.array(gamma), "lam_bar": point["lam_bar"], "boot_lam": boot["lam"],
          "boot_q": boot["q"], "pao": pao, "pao_b": pao_b.astype(np.float32), "support": support.astype(np.float32),
-         "stratum": stratum, "weights": weights,
+         "stratum": stratum, "weights": weights, "personal": is_personal, "one_visit": one_visit,
          "qprior": np.array(point["qprior"] if point["qprior"] else [np.nan, np.nan])}
     FIT_DIR.mkdir(parents=True, exist_ok=True)
     np.savez_compressed(path, **f)
@@ -223,7 +229,8 @@ def aligned(f, universe):
             "q_b": take(f["boot_q"].astype(float), (B, S), np.nan), "gamma": f["gamma"],
             "pao": take(f["pao"], (S,)), "pao_b": take(f["pao_b"].astype(float), (B, S)),
             "support": f["support"], "sites": f["sites"], "n": f["H"].shape[0], "V": len(f["site"]),
-            "stratum": f["stratum"], "weights": f["weights"], "qprior": f["qprior"]}
+            "stratum": f["stratum"], "weights": f["weights"], "qprior": f["qprior"],
+            "personal": f["personal"].astype(bool), "one_visit": f["one_visit"].astype(bool)}
 
 
 def guild_doc(guilds, universe, fit, prev):
@@ -286,13 +293,15 @@ def build():
     for w in [prev_week(weeks[0])] + weeks:
         if not (EB / "visits" / f"{w}.json").exists():
             continue
-        sites, n_cand, n_done = week_sites(w, hotspots, roll, strata)
+        sites, n_cand, n_done, cands = week_sites(w, hotspots, roll, strata)
         for _, recs in sites:                          # species level: subspecies groups and forms roll up
             for r in recs:
                 r["sp"] = {roll[c]: n for c, n in r["sp"].items() if c in roll}
         week_data[w] = (sites, n_cand, n_done)
-        fits[w] = fit_week(w, sites, hotspots, info, G, area, grid_sig) if sites else None
-        log(f"{w}: {len(sites)} usable sites of {n_cand} candidates" +
+        places = {**hotspots, **{sid: {"lat": a, "lng": b} for sid, (a, b) in cands.coords.items()}}
+        fits[w] = fit_week(w, sites, places, info, G, area, grid_sig, cands.personal) if sites else None
+        n_pers = sum(loc in cands.personal for loc, _ in sites)
+        log(f"{w}: {len(sites)} usable sites ({n_pers} personal locations) of {n_cand} candidates" +
             (f", gamma {fits[w]['gamma']}" if fits[w] else " (not modelled)"))
     universe = sorted({c for f in fits.values() if f for c in f["codes"]}, key=lambda c: info[c].get("taxonOrder", 1e9))
     al = {w: aligned(f, universe) for w, f in fits.items()}
@@ -319,15 +328,19 @@ def build():
     # the hotspot pool: per week and habitat stratum, hotspots with enough checklists at each all-time gateway,
     # and the sites the model used (counts only)
     pool = {"strata": st.KEYS, "area_share": [round(float(a), 4) for a in st.area_shares()],
-            "gateways": "hotspots with 2+ checklists that week, by all-time checklists (20, 10, 5)", "weeks": {}}
+            "gateways": "hotspots with 2+ checklists that week, by all-time checklists (20, 10, 5); one_list: "
+                        "hotspots (5+ all-time) with one; personal: eBird personal-location sites with 1+",
+            "weeks": {}}
     for w in weeks:
         if w in week_data:
             pool["weeks"][w] = pool_counts(w, hotspots, strata)
-            used = [0] * st.NS
+            used, used_p, used_1 = [0] * st.NS, [0] * st.NS, [0] * st.NS
             if fits.get(w):
-                for u in fits[w]["stratum"]:
+                for u, pf, one in zip(fits[w]["stratum"], fits[w]["personal"], fits[w]["one_visit"]):
                     used[int(u)] += 1
-            pool["weeks"][w]["used"] = used
+                    used_p[int(u)] += int(pf)
+                    used_1[int(u)] += int(one)
+            pool["weeks"][w].update(used=used, used_personal=used_p, used_one_visit=used_1)
     write_json(DATA / "pool.json", pool, compact=False)
 
 
@@ -386,7 +399,7 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=())
 
     if fit is None:
         doc["model"] = None
-        doc["note"] = f"Fewer than {MIN_SITES} hotspots had {MIN_VISITS}+ eligible visits fetched; not modelled."
+        doc["note"] = f"Fewer than {MIN_SITES} sites had enough eligible visits fetched; not modelled."
         doc["names"] = names
         return doc
 
@@ -401,7 +414,9 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=())
     det_sites = detected.sum(0)
     rich = theta.sum(1)                                              # expected species using an all-class-k site
     rich_b = theta_b.sum(2)                                          # (B, K)
-    doc["effort"].update({"sites": fit["n"], "visits": fit["V"]})
+    pers, one = fit["personal"], fit["one_visit"]
+    doc["effort"].update({"sites": fit["n"], "visits": fit["V"], "hotspot_sites": int((~pers).sum()),
+                          "personal_sites": int(pers.sum()), "one_visit_sites": int(one.sum())})
     doc["units"] = UNITS
     doc["model"] = {"version": MODEL_VERSION, "units": MODEL_UNITS, "gamma": fit["gamma"], "prior_sites": model.PRIOR_SITES,
                     "boot": int(theta_b.shape[0]), "radius_m": SITE_RADIUS_M, "max_visits": MAX_VISITS,
@@ -412,7 +427,7 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=())
     qp = np.asarray(fit["qprior"], float)
     if np.isfinite(qp).all():          # the shared detection prior: mean 1 h detection and strength in visits
         doc["model"]["detection_prior"] = {"mean": round(float(qp[0]), 3), "visits": round(float(qp[1]), 1)}
-    doc["strata"] = st.balance(fit["stratum"], fit["weights"])
+    doc["strata"] = st.balance(fit["stratum"], fit["weights"], pers, one)
 
     # flux against the previous week (paired independent bootstraps)
     has_prev = prev is not None
@@ -479,19 +494,28 @@ def week_doc(w, wd, fit, prev, universe, info, roll, hotspots, today, guilds=())
                                    "p_miss": rnd(p_miss, 4), "credible": bool(p_miss is not None and p_miss < 0.05)})
     doc["departures"] = sorted(departures, key=lambda x: (x["p_miss"] if x["p_miss"] is not None else 1))
 
-    # sites and their summed detections ("summed numbers") for the map
+    # hotspot sites and their summed detections ("summed numbers") for the map. Personal-location sites are
+    # people's own places: no name, place or habitat of theirs is written, only their totals per species
+    pub = np.flatnonzero(~pers)
+    at = {int(i): k for k, i in enumerate(pub)}
     doc["sites"] = []
-    for i, (loc, recs) in enumerate(fit["sites"]):
+    for i in pub:
+        loc, recs = fit["sites"][i]
         h = fit["H"][i]
         hs = hotspots.get(loc, {})
         doc["sites"].append([loc, hs.get("name"), rnd(hs.get("lat"), 5), rnd(hs.get("lng"), 5), len(recs),
                              int(np.argmax(h)), [int(round(v * 100)) for v in h]])
-    det = {}
+    det, det_p = {}, {}
     for j, code in enumerate(universe):
         idx = np.flatnonzero(fit["D"][:, j] > 0)
-        if len(idx):
-            det[code] = [[int(i), int(fit["D"][i, j])] for i in idx]
+        hot = [[at[int(i)], int(fit["D"][i, j])] for i in idx if int(i) in at]
+        if hot:
+            det[code] = hot
+        ip = [i for i in idx if pers[i]]
+        if ip:
+            det_p[code] = [len(ip), int(fit["D"][ip, j].sum())]     # personal sites with it, detections there
     doc["detections"] = det
+    doc["detections_personal"] = det_p
     doc["support"] = [int(round(v * 100)) for v in fit["support"]]
     doc["names"] = names
     return doc

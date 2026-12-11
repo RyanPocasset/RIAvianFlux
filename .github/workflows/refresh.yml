@@ -33,7 +33,7 @@ concurrency:
 jobs:
   build:
     runs-on: ubuntu-latest
-    timeout-minutes: 180
+    timeout-minutes: 240   # the fetch stops itself at WALL_MINUTES; the rest is for the weekly fits
     outputs:
       more: ${{ steps.fetch.outputs.more }}
     steps:

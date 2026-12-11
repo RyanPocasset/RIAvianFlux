@@ -5,11 +5,14 @@ Work goes newest week first:
   2. for each target week: the five counties' checklist feeds for its 7 days (35 requests) and Rhode Island's
      daily species lists (7 requests); days are read again until 10 days after the fact, for late submissions
   3. for each target week: up to MAX_VISITS eligible checklists at each robust hotspot, in a random order spread
-     across days. Hotspots fall in AGIKS habitat strata (strata.py); strata short of their share of Rhode
-     Island's area also take hotspots with fewer all-time checklists, and the fetch works on the stratum
-     furthest below its share first, topping up its site with the fewest eligible visits, so a budget cut
-     leaves a sample balanced across strata and across sites
-Everything lands in .cache/ebird (kept between runs by the Actions cache and never committed).
+     across days. Hotspots fall in AGIKS habitat strata (strata.py). Strata short of their share of Rhode
+     Island's area also take hotspots with fewer all-time checklists and eBird personal locations, and there a
+     site with a single eligible checklist that week counts. The fetch works on the stratum furthest below its
+     share first, topping up its site with the fewest eligible visits, so a budget cut leaves a sample balanced
+     across strata and across sites
+Everything lands in .cache/ebird (kept between runs by the Actions cache and never committed). Personal
+locations are people's own places, often their homes: their names, coordinates and habitat never leave the
+pipeline. They are fitted with the rest and counted per stratum, and nothing else about them is published.
 """
 from __future__ import annotations
 
@@ -20,8 +23,8 @@ import sys
 from collections import defaultdict
 
 from common import (CACHE, COUNTIES, MAX_FETCH_PER_SITE, MAX_HOURS, MAX_KM, MAX_OBSERVERS, MAX_VISITS,
-                    MIN_ALLTIME_CHECKLISTS, MIN_HOURS, MIN_VISITS, PROTOCOLS, SEED, log, prev_week, read_json,
-                    target_weeks, today_local, week_days, write_json)
+                    MIN_ALLTIME_CHECKLISTS, MIN_HOURS, MIN_VISITS, MIN_VISITS_SHORT, PERSONAL_PREFIX, PROTOCOLS, SEED,
+                    SITE_RADIUS_M, log, prev_week, read_json, target_weeks, today_local, week_days, write_json)
 import strata as st
 from ebird import BudgetExhausted, Client
 
@@ -112,8 +115,56 @@ def week_checklists(week: str, hotspots: dict, min_all_time: int) -> dict:
     return by_site
 
 
+def _metres(lat1, lng1, lat2, lng2):
+    """Ground distance in metres (equirectangular; fine across Rhode Island)."""
+    import math
+    dy = (lat2 - lat1) * 110_540.0
+    dx = (lng2 - lng1) * 111_320.0 * math.cos(math.radians((lat1 + lat2) / 2))
+    return math.hypot(dx, dy)
+
+
+def personal_sites(week: str, hotspots: dict) -> dict:
+    """eBird personal locations with candidate checklists in the week, as sites: {site id: {"lat", "lng",
+    "rows": [(day, subId)]}}. A pin within SITE_RADIUS_M of a hotspot that could be a site is left out (its circle
+    is that hotspot's); pins within SITE_RADIUS_M of a busier pin join it, so one yard or trail logged under
+    several pins is one site. Shared copies of a group checklist count once, as at hotspots."""
+    pins, seen = {}, set()
+    for day in week_days(week):
+        f = load_feed(day)
+        for county in COUNTIES:
+            for sub, loc, iso, nsp, hot, lat, lng, *_ in (f.get(county) or {}).get("rows", []):
+                if hot or loc in hotspots or lat is None or lng is None:
+                    continue
+                if nsp is not None and nsp < 2:
+                    continue
+                key = (loc, iso, nsp)
+                if key in seen:
+                    continue
+                seen.add(key)
+                pins.setdefault(loc, {"lat": float(lat), "lng": float(lng), "rows": []})["rows"].append(
+                    (day.isoformat(), sub))
+    near_hot = [(h["lat"], h["lng"]) for h in hotspots.values()
+                if h.get("lat") is not None and h.get("lng") is not None and (h.get("all_time") or 0) >= st.RELAXED_ALL_TIME]
+    sites, anchors = {}, []
+    for loc in sorted(pins, key=lambda x: (-len(pins[x]["rows"]), x)):
+        p = pins[loc]
+        if any(abs(p["lat"] - a) < 0.006 and _metres(p["lat"], p["lng"], a, b) < SITE_RADIUS_M for a, b in near_hot):
+            continue
+        home = next((sid for sid, a, b in anchors if abs(p["lat"] - a) < 0.006
+                     and _metres(p["lat"], p["lng"], a, b) < SITE_RADIUS_M), None)
+        if home:
+            sites[home]["rows"] += p["rows"]
+        else:
+            sid = PERSONAL_PREFIX + loc
+            sites[sid] = {"lat": p["lat"], "lng": p["lng"], "rows": list(p["rows"])}
+            anchors.append((sid, p["lat"], p["lng"]))
+    return sites
+
+
 def pool_counts(week: str, hotspots: dict, strata: dict) -> dict:
-    """Hotspots per stratum with MIN_VISITS candidate checklists in the week, at each all-time gateway."""
+    """Per stratum, counts only: hotspots with MIN_VISITS candidate checklists in the week at each all-time
+    gateway (20, 10, 5), hotspots with exactly one ("one_list", 5+ all-time), and personal-location sites with at
+    least one ("personal")."""
     out = {}
     for gate in (MIN_ALLTIME_CHECKLISTS, 10, st.RELAXED_ALL_TIME):
         n = [0] * st.NS
@@ -122,39 +173,77 @@ def pool_counts(week: str, hotspots: dict, strata: dict) -> dict:
             if u is not None and len(rows) >= MIN_VISITS:
                 n[u] += 1
         out[str(gate)] = n
+    one = [0] * st.NS
+    for loc, rows in week_checklists(week, hotspots, st.RELAXED_ALL_TIME).items():
+        u = strata.get(loc)
+        if u is not None and len(rows) == 1:
+            one[u] += 1
+    out["one_list"] = one
+    pers = personal_sites(week, hotspots)
+    pstr = st.hotspot_strata(pers)
+    n = [0] * st.NS
+    for sid in pers:
+        if pstr.get(sid) is not None:
+            n[pstr[sid]] += 1
+    out["personal"] = n
     return out
 
 
-def candidates_for_week(week: str, hotspots: dict, strata: dict | None = None) -> dict:
-    """Robust hotspots with at least MIN_VISITS candidate checklists in the week, each with its checklists in
-    a seeded random order that alternates between days. Robust means MIN_ALLTIME_CHECKLISTS all-time checklists,
-    or, in a stratum short of its share of Rhode Island's area among those, RELAXED_ALL_TIME."""
+class Candidates(dict):
+    """{site id: its candidate checklists in a seeded order that alternates between days}, with per site its
+    stratum (or None), the eligible visits it needs to be used (min_visits), whether it is a personal location,
+    and the place of personal sites (coords; hotspots have theirs in hotspots.json)."""
+    def __init__(self):
+        super().__init__()
+        self.stratum, self.min_visits, self.personal, self.coords, self.short = {}, {}, set(), {}, set()
+
+
+def _ordered(week: str, site: str, site_rows) -> list:
+    rng = random.Random(f"{SEED}|{week}|{site}")
+    days = defaultdict(list)
+    for d, sub in sorted(site_rows):
+        days[d].append(sub)
+    order = list(days)
+    rng.shuffle(order)
+    for d in order:
+        rng.shuffle(days[d])
+    seq = []
+    while any(days[d] for d in order):
+        for d in order:
+            if days[d]:
+                seq.append(days[d].pop())
+    return seq
+
+
+def candidates_for_week(week: str, hotspots: dict, strata: dict | None = None) -> Candidates:
+    """Robust hotspots with at least MIN_VISITS candidate checklists in the week. Robust means
+    MIN_ALLTIME_CHECKLISTS all-time checklists. In a stratum short of its share of Rhode Island's area among
+    those, also hotspots with RELAXED_ALL_TIME all-time checklists and eBird personal-location sites, and there a
+    site needs only MIN_VISITS_SHORT (one) candidate checklist and eligible visit."""
+    out = Candidates()
     rows = {loc: r for loc, r in week_checklists(week, hotspots, MIN_ALLTIME_CHECKLISTS).items() if len(r) >= MIN_VISITS}
     if strata is not None:
         counts = [0] * st.NS
         for loc in rows:
             if strata.get(loc) is not None:
                 counts[strata[loc]] += 1
-        short = st.short_of_target(counts, len(rows))
+        out.short = short = st.short_of_target(counts, len(rows))
         for loc, r in week_checklists(week, hotspots, st.RELAXED_ALL_TIME).items():
-            if loc not in rows and len(r) >= MIN_VISITS and strata.get(loc) in short:
+            if loc not in rows and len(r) >= MIN_VISITS_SHORT and strata.get(loc) in short:
                 rows[loc] = r
-    out = {}
+        pers = personal_sites(week, hotspots)
+        pstr = st.hotspot_strata(pers)
+        for sid, p in pers.items():
+            if pstr.get(sid) in short and len(p["rows"]) >= MIN_VISITS_SHORT:
+                rows[sid] = p["rows"]
+                out.personal.add(sid)
+                out.coords[sid] = (p["lat"], p["lng"])
+        strata = {**strata, **{sid: pstr[sid] for sid in out.personal}}
     for loc, site_rows in rows.items():
-        rng = random.Random(f"{SEED}|{week}|{loc}")
-        days = defaultdict(list)
-        for d, sub in sorted(site_rows):
-            days[d].append(sub)
-        order = list(days)
-        rng.shuffle(order)
-        for d in order:
-            rng.shuffle(days[d])
-        seq = []
-        while any(days[d] for d in order):
-            for d in order:
-                if days[d]:
-                    seq.append(days[d].pop())
-        out[loc] = seq
+        out[loc] = _ordered(week, loc, site_rows)
+        u = strata.get(loc) if strata is not None else None
+        out.stratum[loc] = u
+        out.min_visits[loc] = MIN_VISITS_SHORT if (u is not None and u in out.short) else MIN_VISITS
     return out
 
 
@@ -236,8 +325,7 @@ def fetch_visits(cl: Client, week: str, hotspots: dict, strata: dict | None = No
     state = load_visits(week)
     fetched = state["fetched"]
     rng = random.Random(f"{SEED}|{week}|order")
-    strata = strata or {}
-    stratum = {loc: (strata.get(loc) if strata.get(loc) is not None else st.NS) for loc in cands}   # NS: unplaced
+    stratum = {loc: (cands.stratum[loc] if cands.stratum.get(loc) is not None else st.NS) for loc in cands}  # NS: unplaced
     target = list(st.targets(len(cands))) + [float("inf")]
     heaps, members = defaultdict(list), defaultdict(list)
     for loc, seq in cands.items():
@@ -245,7 +333,7 @@ def fetch_visits(cl: Client, week: str, hotspots: dict, strata: dict | None = No
         members[stratum[loc]].append(loc)
 
     def fill(u):        # the stratum's usable sites so far, against its target
-        return sum(count_site(cands[x], fetched)[0] >= MIN_VISITS for x in members[u]) / target[u]
+        return sum(count_site(cands[x], fetched)[0] >= cands.min_visits[x] for x in members[u]) / target[u]
 
     new = 0
     try:
@@ -272,7 +360,8 @@ def fetch_visits(cl: Client, week: str, hotspots: dict, strata: dict | None = No
     for loc, seq in cands.items():
         n_ok, tried = count_site(seq, fetched)
         done += n_ok >= MAX_VISITS or tried >= min(MAX_FETCH_PER_SITE, len(seq))
-    return {"candidate_sites": len(cands), "sites_done": done, "new_requests": new}
+    return {"candidate_sites": len(cands), "personal_candidates": len(cands.personal), "sites_done": done,
+            "new_requests": new}
 
 
 def main():

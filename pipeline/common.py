@@ -42,6 +42,8 @@ COUNTIES = {
 SITE_RADIUS_M = 500.0          # habitat densities are measured within this radius of a hotspot (78.5 ha)
 MIN_ALLTIME_CHECKLISTS = 20    # an established hotspot
 MIN_VISITS = 2                 # eligible visits a hotspot needs in a week to be a site that week
+MIN_VISITS_SHORT = 1           # ...in a habitat stratum short of its share of Rhode Island's area
+PERSONAL_PREFIX = "P"          # site ids of eBird personal-location sites ("P" + the busiest pin's locId); never published
 MAX_VISITS = 4                 # visits sampled per site-week
 MAX_FETCH_PER_SITE = 6         # checklists requested per site-week while looking for eligible visits
 

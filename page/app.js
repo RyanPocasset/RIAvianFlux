@@ -254,7 +254,10 @@
   function renderTiles() {
     const d = S.doc, sp = d.species, tiles = [];
     const e = d.effort;
-    tiles.push(["Hotspot sites", e.sites, `${e.visits} visits, ${e.candidate_sites} hotspots passed the gate`]);
+    const pers = e.personal_sites || 0;
+    tiles.push(["Sites", e.sites, `${e.visits} visits` +
+      (pers ? `; ${e.hotspot_sites} hotspots and ${pers} personal locations (counted, not mapped)` : "") +
+      (e.one_visit_sites ? `; ${e.one_visit_sites} with a single visit` : "")]);
     if (sp) {
       const atSites = sp.det_sites.filter((v) => v > 0).length;
       tiles.push(["Species at sites", atSites, `${d.statewide.species} reported in RI this week`]);
@@ -288,16 +291,21 @@
     const top = Math.max(...b.map((x) => Math.max(x.area, x.sites / n)));
     const bar = (v, cls) => `<span class="bbar ${cls}" style="width:${(100 * v / top).toFixed(1)}%"></span>`;
     el.hidden = false;
+    const extra = b.some((x) => x.personal || x.one_visit);
     el.innerHTML = `<h3>Sample balance this week</h3>
-      <p class="muted">Hotspots by the habitat stratum that fills most of their 500 m circle. Strata short of their share of
-        Rhode Island recruit hotspots with fewer checklists. In estimating where birds are, every site is weighted so each
-        stratum counts by its area: sites in over-sampled strata count for less, sites in under-sampled strata for more
-        (at most 4× the average). How detectable each species is comes from all sites equally.</p>
+      <p class="muted">Sites by the habitat stratum that fills most of their 500 m circle. Strata short of their share of
+        Rhode Island also take hotspots with fewer checklists, eBird personal locations and sites with a single visit
+        that week. Personal locations are often people's homes, so they are counted here but never mapped or named.
+        In estimating where birds are, every site is weighted so each stratum counts by its area: sites in over-sampled
+        strata count for less, sites in under-sampled strata for more (at most 4× the average). How detectable each
+        species is comes from all sites equally.</p>
       <div class="table-wrap"><table><thead><tr><th>Stratum</th><th class="num">Share of RI</th><th class="num">Sites</th>
+        ${extra ? `<th class="num xcol" title="Sites at eBird personal locations">Personal</th><th class="num xcol" title="Sites with a single eligible visit">One visit</th>` : ""}
         <th class="num">Share of sites</th><th class="bcol">RI area <span class="key area"></span> vs sites <span class="key site"></span></th>
         <th class="num" title="Each of the stratum's sites counts this many times the average site">Weight</th></tr></thead><tbody>` +
       b.map((x) => `<tr><td><span class="sw" style="background:${x.color}"></span>${esc(x.label)}</td>
         <td class="num">${pct(x.area, x.area < 0.01 ? 1 : 0)}</td><td class="num">${x.sites}</td>
+        ${extra ? `<td class="num xcol">${x.personal || 0}</td><td class="num xcol">${x.one_visit || 0}</td>` : ""}
         <td class="num">${pct(x.sites / n, 0)}</td>
         <td class="bcol"><div class="bars">${bar(x.area, "area")}${bar(x.sites / n, "site")}</div></td>
         <td class="num">${x.weight == null ? "–" : `${num(x.weight, 2)}×`}</td></tr>`).join("") +
@@ -464,7 +472,8 @@
     if (!S.sp || !(S.sp in S.sIndex)) { el.hidden = true; return; }
     const sp = S.doc.species, j = S.sIndex[S.sp], c = S.sp;
     const dp = sp.d_pao ? sp.d_pao[j] : null;
-    const summed = (S.doc.detections[c] || []).reduce((a, x) => a + x[1], 0);
+    const summed = (S.doc.detections[c] || []).reduce((a, x) => a + x[1], 0) +
+      ((S.doc.detections_personal || {})[c] || [0, 0])[1];
     el.hidden = false;
     el.innerHTML = `<button class="btn close" aria-label="Close">✕</button>
       <h3>${esc(nm(c))}${statusTag(c)}</h3><div class="sci">${esc(sci(c))}${band(c) ? ` <span class="code">${esc(band(c))}</span>` : ""}</div>

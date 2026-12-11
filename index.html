@@ -102,15 +102,18 @@
     <h2>How it works</h2>
     <details open>
       <summary>Sites and visits</summary>
-      <p>Each week the sites are eBird hotspots with <b>at least two eligible visits</b> that week. Every hotspot
+      <p>Each week the sites are eBird hotspots with <b>at least two eligible visits</b> that week. Every site
         falls in a <b>habitat stratum</b>, the one that fills most of its 500 m circle: upland forest, wet forest and
         swamp, shrubland, grass and fields, developed, fresh marsh and water, salt marsh and shore, or salt water.
         Hotspots lean coastal, so the sample is balanced by stratum. <b>Established hotspots</b> (at least 20 checklists
-        all-time) qualify everywhere. In strata with fewer sites than their share of Rhode Island's area, hotspots
-        with at least 5 checklists qualify too, and visits are fetched for the most under-sampled stratum first. In
-        practice that adds 0–2 upland-forest hotspots a week: eBird hotspots are thin inland. The
-        table under the map shows each week's balance. Personal locations are left out. Up to four visits per site are
-        drawn at random, spread across days.
+        all-time) qualify everywhere. In strata with fewer sites than their share of Rhode Island's area, more sites
+        qualify: hotspots with at least 5 checklists, <b>eBird personal locations</b>, and any of these with a
+        <b>single eligible visit</b> that week. Visits are fetched for the most under-sampled stratum first. Hotspots
+        alone added only 0–2 upland-forest sites a week; inland, people mostly bird at their own locations.
+        A personal location is often someone's home. It is used in the model and counted in the table under the map,
+        but its name, place and habitat are never published, and it is not on the map. A personal pin within 500 m of a
+        hotspot is left to that hotspot, and pins within 500 m of each other are one site. Up to four visits per site
+        are drawn at random, spread across days.
         A visit is a complete checklist (all species reported), stationary or traveling, 5 minutes to 6 hours long,
         at most 5 km and 10 observers. Shared copies of a group checklist count once. These filters follow eBird's
         published best practices, with the distance tightened so a visit stays near its hotspot. A species' detections
@@ -179,9 +182,13 @@
       <ul>
         <li>Hotspots aren't a random sample of Rhode Island: they lean coastal, accessible and birdy. The weights make
           each habitat stratum count by its area, but within a stratum the hotspots still lean coastal, and a stratum
-          with few hotspots rests on those few. Inland forest is the thin one: it holds 14–22% of sites against 59% of
-          the state, so its sites carry weights of 2.8–4. The statewide numbers are model-based predictions from
-          habitat, not design-based estimates.</li>
+          with few sites rests on those few. Inland forest was the thin one: hotspots gave it 14–22% of sites against
+          59% of the state. Personal locations and single visits fill it out; the table under the map shows how far
+          each week. The statewide numbers are model-based predictions from habitat, not design-based estimates.</li>
+        <li>Personal locations are often yards with feeders, so inland sites lean toward feeder birds (chickadees,
+          titmice, woodpeckers, jays) and toward clearings and edges rather than forest interior.</li>
+        <li>A site with a single visit says where a species was or wasn't seen, but nothing about how often it is
+          missed: those sites lean on the detection rates estimated at sites with repeat visits.</li>
         <li>Intervals run narrow. In simulation, 90% intervals for a species' area used covered the truth 76–80% of the
           time, because birds' use of the coast and inland differs in ways habitat alone can't see.</li>
         <li>The shared detection prior assumes each species is about as detectable as the week's well-detected species
