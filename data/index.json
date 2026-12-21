@@ -1,36 +1,46 @@
 {
- "built": "2026-12-17T19:00+00:00",
- "fetched": "2026-12-15T11:35+00:00",
+ "built": "2026-12-21T22:48+00:00",
+ "fetched": "2026-12-21T22:32+00:00",
  "weeks": [
+  {
+   "week": "2026-W51",
+   "start": "2026-12-14",
+   "end": "2026-12-20",
+   "status": "provisional",
+   "sites": 107,
+   "visits": 223,
+   "coverage": 1.0,
+   "species": 222
+  },
   {
    "week": "2026-W50",
    "start": "2026-12-07",
    "end": "2026-12-13",
    "status": "provisional",
-   "sites": 87,
-   "visits": 182,
+   "sites": 89,
+   "visits": 186,
    "coverage": 1.0,
-   "species": 226
+   "species": 222
   },
   {
    "week": "2026-W49",
    "start": "2026-11-30",
    "end": "2026-12-06",
    "status": "final",
-   "sites": 131,
-   "visits": 252,
+   "sites": 130,
+   "visits": 251,
    "coverage": 1.0,
-   "species": 226
+   "species": 222
   },
   {
    "week": "2026-W48",
    "start": "2026-11-23",
    "end": "2026-11-29",
    "status": "final",
-   "sites": 98,
-   "visits": 222,
+   "sites": 99,
+   "visits": 224,
    "coverage": 1.0,
-   "species": 226
+   "species": 222
   },
   {
    "week": "2026-W47",
@@ -40,7 +50,7 @@
    "sites": 117,
    "visits": 248,
    "coverage": 1.0,
-   "species": 226
+   "species": 222
   },
   {
    "week": "2026-W46",
@@ -50,7 +60,7 @@
    "sites": 109,
    "visits": 258,
    "coverage": 1.0,
-   "species": 226
+   "species": 222
   },
   {
    "week": "2026-W45",
@@ -60,17 +70,17 @@
    "sites": 116,
    "visits": 257,
    "coverage": 1.0,
-   "species": 226
+   "species": 222
   },
   {
    "week": "2026-W44",
    "start": "2026-10-26",
    "end": "2026-11-01",
    "status": "final",
-   "sites": 117,
-   "visits": 255,
+   "sites": 118,
+   "visits": 257,
    "coverage": 1.0,
-   "species": 226
+   "species": 222
   },
   {
    "week": "2026-W43",
